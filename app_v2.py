@@ -99,11 +99,13 @@ def chart_bar(df, x, y, title_x, color=None, height=200, fmt=",.0f", sort=None):
                          "y": {"field": y, "type": "nominal", "title": None, "sort": sort or "-x"},
                          "color": {"value": color or "#0D9488"},
                          "tooltip": [{"field": y, "type": "nominal"}, {"field": x, "type": "quantitative", "format": fmt}]},
-            "height": height}
-    if color == "by":
-        spec["encoding"]["color"] = {"field": "구분", "type": "nominal", "legend": {"orient": "bottom", "title": None},
-                                     "scale": {"range": ["#2563EB", "#0D9488", "#94A3B8"]}}
+            "height": {"step": 38}}                    # 막대 1개당 38px — 막대 수만큼 높이가 늘어 겹치지 않는다
+    if color == "by":                                 # 출발지 파랑, 추천지 초록(기존 app_test.py와 같은 색)
+        spec["encoding"]["color"] = {"field": "구분", "type": "nominal", "legend": None,
+                                     "scale": {"domain": ["출발지", "추천지"], "range": ["#2563EB", "#0D9488"]}}
     st.vega_lite_chart(df, spec, use_container_width=True)
+    if color == "by":
+        st.caption("🟦 출발지 · 🟩 추천지")
 
 
 # ─────────────────────────────────────────────────────────────
