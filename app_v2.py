@@ -247,15 +247,15 @@ def stale_msg(items):
         msg.append(f"🕒 {' · '.join(info_)} 기준 정보예요. 시간이 지나 지금과 다를 수 있어요.")
     if traffic:
         msg.append(f"🚦 교통 이동시간은 {traffic[0]}에 확인한 것이라 지금과 다를 수 있어요.")
-    return " ".join(msg) + " 아래 버튼을 누르면 같은 조건으로 최신 정보를 다시 확인해요."
+    return " ".join(msg) + " 아래 '최신 정보로 다시 받기'를 눌러 주세요."
 
 
 def stale_notice(items, key, refresh):
-    """오래된 정보 안내 + '최신 정보로 다시 받기' 버튼(같은 조건으로 다시 계산)"""
-    if not items:
-        return
-    st.info(stale_msg(items))
-    if refresh is not None and st.button("최신 정보로 다시 받기", key=key, icon=":material/refresh:", use_container_width=True):
+    """'최신 정보로 다시 받기' 버튼은 항상 보여 주고(같은 조건으로 다시 계산), 정보가 오래됐을 때만 안내를 덧붙인다"""
+    if items:
+        st.info(stale_msg(items))
+    if refresh is not None and st.button("최신 정보로 다시 받기", key=key, icon=":material/refresh:", use_container_width=True,
+                                         help="같은 조건으로 날씨·기상특보·교통을 다시 확인해요. 아주 최근에 확인한 정보는 잠깐 재사용해요."):
         if refresh():
             st.rerun()
 
@@ -297,12 +297,14 @@ header[data-testid="stHeader"] {background: transparent;}
 .hero2 {position: relative; border-radius: 26px; overflow: hidden; min-height: 400px; margin: 8px 0 26px 0;
         background: linear-gradient(140deg, #0B5D66 0%, #0E9AA7 60%, #7FD1C7 100%); display: flex; align-items: flex-end;}
 .hero2 img {position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; color: transparent;}   /* 사진을 못 불러오면 대체 글자 대신 배경색 */
-.hero2 .shade {position: absolute; inset: 0;
-               background: linear-gradient(180deg, rgba(3,28,32,.10) 0%, rgba(3,28,32,.30) 45%, rgba(3,28,32,.82) 100%);}
-.hero2 .txt {position: relative; padding: 28px 22px; color: #fff;}
+.hero2 .shade {position: absolute; inset: 0;                    /* 밝은 사진(유채꽃)에서도 글자가 읽히도록 왼쪽·아래를 어둡게 */
+               background: linear-gradient(90deg, rgba(3,26,30,.78) 0%, rgba(3,26,30,.50) 45%, rgba(3,26,30,.10) 80%),
+                           linear-gradient(180deg, rgba(3,26,30,0) 35%, rgba(3,26,30,.70) 100%);}
+@media (max-width: 640px) {.hero2 .shade {background: linear-gradient(180deg, rgba(3,26,30,.15) 0%, rgba(3,26,30,.55) 40%, rgba(3,26,30,.88) 100%);}}
+.hero2 .txt {position: relative; padding: 28px 22px; color: #fff; text-shadow: 0 2px 14px rgba(0,0,0,.45);}
 .hero2 .eye {font-size: 12px; font-weight: 700; letter-spacing: 2.5px; opacity: .9;}
 .hero2 .h {font-size: clamp(29px, 6.4vw, 48px); font-weight: 800; line-height: 1.22; letter-spacing: -.6px; margin: 10px 0 12px 0;}
-.hero2 .h em {font-style: normal; color: #9BF0E6;}
+.hero2 .h em {font-style: normal; color: #A7F3EA;}
 .hero2 .d {font-size: 15.5px; line-height: 1.65; opacity: .93; max-width: 560px;}
 .hero2 .credit {position: absolute; right: 12px; top: 12px; font-size: 10.5px; color: #fff; background: rgba(0,0,0,.32);
                 padding: 3px 9px; border-radius: 999px;}
@@ -487,7 +489,7 @@ def keep(keys):
             st.session_state[k] = st.session_state[k]
 
 
-HERO_SPOTS = ["외돌개", "신창풍차해안", "새연교"]   # 공공누리 제1유형(출처표시, 변형 가능) 사진만 메인 배경에 쓴다
+HERO_SPOTS = ["산방산유채꽃밭", "외돌개", "신창풍차해안"]   # 공공누리 제1유형(출처표시, 변형 가능) 사진만 메인 배경에 쓴다
 
 
 @st.cache_data(show_spinner=False)
