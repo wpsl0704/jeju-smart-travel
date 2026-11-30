@@ -7,6 +7,7 @@
 API 인증키는 환경변수(.env) 또는 Streamlit Secrets에서만 읽는다.
 """
 from pathlib import Path
+from urllib.parse import quote
 import datetime as dt
 import html
 import io
@@ -43,8 +44,8 @@ ACT_ICON = {"자연경관": "🌿", "트레킹": "🥾", "박물관·테마공�
             "레포츠": "🏄", "기타": "✨"}
 ACT_DESC = {"자연경관": "숲·오름·폭포 등 경치 감상", "트레킹": "올레길·숲길 걷기", "박물관·테마공원": "박물관·전시·테마파크",
             "해변활동": "해수욕장·해변 산책", "식도락": "시장·먹거리", "레포츠": "골프·카트·체험 레저", "기타": "그 밖의 체험"}
-INTENSITY = {"제한 없음": "상관없음", "낮음 (가벼운 산책·관람)": "저강도", "보통 (일반적인 관광)": "저·중강도",
-             "높음 (등산·레포츠)": "상관없음"}
+INTENSITY = {"제한 없음": "상관없음", "낮음 (가벼운 산책·관람)": "저강도", "보통 (일반적인 관광)": "저·중강도"}
+# 데이터의 활동강도에 '고'가 없어 '높음'은 고를 수 없게 했다(고르면 제한 없음과 같아져 오해를 줌)
 LABEL = {"연령대": "연령대", "성별": "성별", "여행목적": "여행 목적", "선택요인": "여행지 선택 기준", "체류구간": "여행 기간",
          "주교통": "교통수단", "인원구간": "여행 인원"}
 AMENITY_ATTR = [("화장실", "화장실"), ("주차", "주차"), ("장애인 화장실", "장애인화장실"), ("휴식 공간", "휴식공간"),
@@ -208,8 +209,34 @@ def current_weather_cached(lat, lon):
 
 @st.cache_data(ttl=300, show_spinner=False)
 def naver_cached(coord_list):
-    """네이버 Directions 현재 교통 이동시간(5분 보관, 동시 4건). 키가 없거나 실패하면 None."""
-    return bc.naver_many(list(coord_list), secret("NAVER_CLIENT_ID"), secret("NAVER_CLIENT_SECRET"))
+    """네이버 Directions 현재 교통 이동시간(5분 보관, 동시 4건) + 조회시각. 키가 없거나 실패한 건은 None."""
+    return {"분": bc.naver_many(list(coord_list), secret("NAVER_CLIENT_ID"), secret("NAVER_CLIENT_SECRET")),
+            "조회시각": rc.rc_now().isoformat(timespec="seconds")}
+
+
+TTL_TRAFFIC = 300                                             # 현재 교통은 5분이 지나면 다시 보여 주지 않는다
+
+
+def stale_check(res, info=None):
+    """저장된 결과를 다시 그릴 때 조회시각·최신성 확인 → (경고 문장 목록, 현재 교통을 써도 되는지)"""
+    out = []
+    def old(iso, ttl):
+        a = rc.rc_age_s(iso)
+        return a is None or a > ttl
+    w = res.get("wx") or {}
+    if info is not None and w.get("상태") not in (None, "반영 안 함", "직접 선택(가정)") and w.get("조회시각") \
+            and old(w["조회시각"], rc.RC_APP_TTL["예보"]):
+        out.append(f"날씨 예보는 {w['조회시각'][11:16]}에 조회한 것으로 {rc.RC_APP_TTL['예보'] // 60}분 넘게 지났습니다.")
+    k = (info or {}).get("특보") or {}
+    if k.get("조회시각") and k.get("상태") not in (None, "조회 안 함") and old(k["조회시각"], rc.RC_APP_TTL["특보"]):
+        out.append(f"기상특보는 {k['조회시각'][11:16]}에 조회한 것으로 {rc.RC_APP_TTL['특보'] // 60}분 넘게 지났습니다.")
+    live_ok = True
+    if res.get("live"):
+        if old(res.get("live_at"), TTL_TRAFFIC):
+            live_ok = False
+            t = res.get("live_at") or ""
+            out.append(f"현재 교통은 {t[11:16] or '알 수 없는 시각'}에 조회한 것으로 {TTL_TRAFFIC // 60}분 넘게 지나 표시하지 않습니다.")
+    return out, live_ok
 
 
 # ─────────────────────────────────────────────────────────────
@@ -400,17 +427,17 @@ def build_condition(c, D, origins, party_band=None, model_age=None):
     if c["budget"] in ("일행 전체 입장료", "1인 평균 입장료", "개인별 최대 입장료") and ua is None:
         errs.append("예산을 쓰려면 본인 나이를 입력하세요(나이를 모르면 요금을 계산할 수 없어 모든 유료 시설이 빠집니다).")
     n_people = 1 + len(cages)
-    if party_band and (cages or ua is not None):
-        msg = rc.rc_party_check(party_band, n_people)
-        if msg and cages:
-            errs.append(msg + " — 여행 인원 또는 동반자 나이를 맞춰 주세요.")
+    if party_band and c["budget"] in ("일행 전체 입장료", "1인 평균 입장료", "개인별 최대 입장료"):
+        msg = rc.rc_party_check(party_band, n_people)     # 예산을 쓰면 인원 불일치를 반드시 막는다
+        if msg:
+            errs.append(msg + " — 예산을 쓰려면 여행 인원과 동반자 나이 수를 맞춰 주세요.")
     if errs:
         raise ValueError(" / ".join(errs))
     timings = {}
     kw = dict(origin=c["origin"], visit_date=c["date"], companions=list(c["companions"]),
               intensity=INTENSITY[c["intensity"]], intensity_required=bool(c["int_req"]) and INTENSITY[c["intensity"]] != "상관없음",
               user_age=ua if ua is not None else model_age, companion_ages=cages if (cages or ua is not None) else None,
-              max_km={"5km 이내": 5, "10km 이내": 10}.get(c["max_km"]),
+              max_km={"5km 이내": 5, "10km 이내": 10}.get(c["max_km"]), party_band=party_band,
               open_unknown="제외" if c["open_only"] else "안내", reservation="제외" if c["resv_out"] else "안내",
               ops={"unverified": "제외" if c["unverified_out"] else "안내", "unknown": "제외"})
     if c["time_mode"] == "출발 예정 시각":
@@ -547,7 +574,7 @@ def info_missing(row):
 
 
 def contact_html(row):
-    """정보가 부족한 곳: 전화·홈페이지·지도 링크(있는 것만)"""
+    """전화·홈페이지(있는 것만)와 네이버 지도 확인 링크(항상)"""
     from urllib.parse import quote
     out = []
     tel = known(row.get("전화번호"))
@@ -602,8 +629,7 @@ def card_html(row, poi, why, live=None, timed=True, wx=None):
         facts.append(("도착 예정", row["도착예정"]))
     facts.append(("날씨", weather_text(row, wx)))
     fx = "".join(f'<div class="k">{esc(k)}</div><div>{esc(v)}</div>' for k, v in facts)
-    if info_missing(row):                                     # 운영시간·입장료를 모르면 바로 확인할 곳을 붙인다
-        fx += f'<div class="k">확인하기</div><div class="links">{contact_html(row)}</div>'
+    fx += f'<div class="k">확인하기</div><div class="links">{contact_html(row)}</div>'   # 모든 추천지에 네이버 지도 확인 링크
     li = "".join(f"<li>{esc(w)}</li>" for w in why)
     return (f'<div class="card"><div class="photo">{photo}</div><div class="body">'
             f'<div class="top"><div class="rank">{int(row["추천순위"])}</div><div class="name">{esc(row["hubTatsNm"])}</div></div>'
@@ -669,6 +695,8 @@ def show_weather(res, info):
     when = f"(조회 {k['조회시각'][11:16]})" if k.get("조회시각") and kst != "반영 안 함" else ""
     sits = [s for s in info["적용날씨"] if s != rc.RC_NONE]
     judge = "날씨 미확인" if info["날씨상태"] == rc.RC_WX_UNKNOWN else (", ".join(sits) if sits else "맑음·특이 없음")
+    if k.get("안내특보"):
+        judge += " · " + ", ".join(k["안내특보"]) + " 발효"
     st.markdown(f"**날씨 판단** {judge} · **기상특보** {kst}{when}")
     o = load_core()["origins"].loc[res["origin"]]
     if info["입력"]["방문날짜"] == str(rc.rc_today()):
@@ -709,6 +737,9 @@ def render_personal(res, kind):
                + (f" — {', '.join(info['적용날씨'])}" if info["적용날씨"] else "")
                + f" · 예보: {res['wx']['상태']} · **기상특보** {kst}"
                + (f"(조회 {k['조회시각'][11:16]})" if k.get("조회시각") and not kst.startswith("반영") else ""))
+    stale, live_ok = stale_check(res, info)
+    if stale:
+        st.warning("저장된 추천 결과입니다. " + " ".join(stale) + " 최신 정보로 보려면 '추천 받기'를 다시 눌러 주세요.")
     show_weather(res, info)
     for n in notes:
         (st.warning if re.search(r"확인하지 못|조회 실패|오래|자제|주의|특보", n) else st.info)(n)
@@ -742,7 +773,7 @@ def render_personal(res, kind):
         if miss:
             st.info(f"고른 활동에 맞는 후보가 부족해 다른 활동 관광지도 넣었습니다: {', '.join(miss)}. "
                     "'선택한 활동만 추천'을 켜면 고른 활동만 보여 줍니다.")
-    live = res.get("live") or {}
+    live = (res.get("live") or {}) if live_ok else {}
     for _, r in top.iterrows():
         poi = P.loc[r["hubTatsCd"]] if r["hubTatsCd"] in P.index else pd.Series(dtype=object)
         why = reasons(r, poi, info, kind, res.get("acts", []), res.get("proba"), classes)
@@ -768,9 +799,11 @@ def render_personal(res, kind):
             o = origins.loc[res["origin"]]
             jobs = tuple((float(o["mapX"]), float(o["mapY"]), float(x), float(y)) for x, y in zip(top["mapX"], top["mapY"]))
             t0 = time.perf_counter()
-            mins = naver_cached(jobs)
+            got = naver_cached(jobs)
+            mins = got["분"]
             res["timings"]["현재 교통 조회(TOP3)"] = time.perf_counter() - t0
             res["live"] = {c_: m for c_, m in zip(top["hubTatsCd"], mins) if m is not None}
+            res["live_at"] = got["조회시각"]
             if not res["live"]:
                 st.warning("현재 교통 조회에 실패했습니다. 분석 기준 이동시간을 보여 줍니다.")
             st.rerun()
@@ -837,6 +870,7 @@ def run_personal(kind, c, model_inp=None, acts=None, acts_only=False):
         timings["모델 예측"] = time.perf_counter() - t0
     else:
         proba = rc.rc_activity_proba(D["conf35"]["classes"], acts)
+        kw["preference"] = "직접선택"                    # 0/1 선택 점수는 모델 확률 검사와 따로 검사
         if acts_only:
             kw["activity_only"] = acts
     t0 = time.perf_counter()
@@ -844,8 +878,8 @@ def run_personal(kind, c, model_inp=None, acts=None, acts_only=False):
     timings["추천 계산"] = time.perf_counter() - t0
     timings["전체(조회 포함)"] = time.perf_counter() - t_all
     note = ""
-    if kw.get("companion_ages") is None and kw.get("user_age") is not None and party_band not in (None, "1명"):
-        note = "동반자 나이를 넣지 않아 입장료는 일행 기준으로 계산하지 않았습니다."
+    if info.get("일행인원확인"):
+        note = info["일행인원확인"] + " — 일행 전체 입장료는 계산하지 않았습니다(여행 인원과 나이 입력 수를 맞추면 계산합니다)."
     return {"top": top, "st": stt, "info": info, "proba": proba, "origin": c["origin"], "wx": wxv, "timings": timings,
             "acts": acts or [], "party_note": note, "live": {}}
 
@@ -891,9 +925,11 @@ def page_basic():
         if not cands.empty:
             jobs = bc.traffic_jobs(cands, selected, B["loc"])
             t1 = time.perf_counter()
-            mins = naver_cached(tuple(jobs.values())) if jobs else []
+            got = naver_cached(tuple(jobs.values())) if jobs else {"분": [], "조회시각": rc.rc_now().isoformat(timespec="seconds")}
+            mins = got["분"]
             res["timings"]["현재 교통 조회"] = time.perf_counter() - t1
             res["live"] = dict(zip(jobs.keys(), mins))
+            res["live_at"] = got["조회시각"]
             res["cands"], res["used_live"] = bc.score(cands, res["live"], res["w"])
         else:
             res["cands"] = cands
@@ -906,6 +942,10 @@ def page_basic():
     if cands.empty:
         st.warning("선택한 관광지에는 현재 추천할 수 있는 대체 관광지가 없습니다. 후보 관광지의 최근 운영 기록이 확인되지 않았습니다.")
         return
+    stale, live_ok = stale_check({"live": {k_: v for k_, v in res.get("live", {}).items() if v is not None},
+                                  "live_at": res.get("live_at")})
+    if not live_ok:
+        st.warning("저장된 추천 결과입니다. " + " ".join(stale) + " 순위는 그 시각의 교통 기준이므로 최신 교통으로 보려면 '추천 받기'를 다시 눌러 주세요.")
     st.caption("추천 순위: " + ("실시간 교통 반영 이동시간과 관광 수요 여유 점수를 결합했습니다." if res["used_live"] else
                                 "실시간 교통 비교가 어려워 기존 분석 거리 점수와 관광 수요 여유 점수를 결합했습니다."))
     result = cands.iloc[0]
@@ -928,13 +968,16 @@ def page_basic():
     sec("추천 TOP3")
     for rank, (_, c) in enumerate(cands.head(3).iterrows(), start=1):
         lt = c["실시간이동시간_분"]
-        tt = f"약 {float(lt):.0f}분 (현재 교통 반영)" if pd.notna(lt) else f"약 {c['자동차시간_분']:.0f}분 (분석 기준)"
-        st.write(f"**{rank}위. {c['목적지명_정리']}** ｜자동차 {c['자동차거리_km']:.1f}km ｜{tt}")
+        tt = (f"약 {float(lt):.0f}분 (현재 교통 반영)" if live_ok else f"약 {float(lt):.0f}분 ({(res.get('live_at') or '')[11:16]} 교통 기준)") \
+            if pd.notna(lt) else f"약 {c['자동차시간_분']:.0f}분 (분석 기준)"
+        q = quote("제주 " + str(c["목적지명_정리"]))
+        st.markdown(f"**{rank}위. {c['목적지명_정리']}** ｜자동차 {c['자동차거리_km']:.1f}km ｜{tt} ｜"
+                    f"[네이버 지도 ↗](https://map.naver.com/p/search/{q})")
     st.caption(f"현재 출발지의 추천 후보는 총 {len(cands)}개입니다. 후보가 3개 미만이면 있는 후보만 표시합니다.")
     if res["excluded"]:
         st.caption(f"최근 {bc.RECENT_MONTHS}개월 도착 기록이 없어 제외: {', '.join(res['excluded'])}")
     lt = result["실시간이동시간_분"]
-    duration, src = (float(lt), "현재 교통 반영") if pd.notna(lt) else (float(result["자동차시간_분"]), "분석 기준")
+    duration, src = (float(lt), "현재 교통 반영" if live_ok else "이전 조회 교통 기준") if pd.notna(lt) else (float(result["자동차시간_분"]), "분석 기준")
     st.markdown(f'<div class="result-card"><div class="rl">데이터 기반 대체 관광지 추천</div><div class="rn">{esc(destination)}</div>'
                 f'<div class="note">{esc(selected)}에서 자동차로 이동할 수 있는 추천 후보지입니다.</div></div>', unsafe_allow_html=True)
     a, b = st.columns(2)
@@ -1139,8 +1182,8 @@ def page_feedback():
         st.success(st.session_state.pop("fb_flash"))
     with st.form("feedback", clear_on_submit=True):
         a, b = st.columns(2)
-        sat = a.radio("추천 결과 만족도", FB_SAT, index=3)
-        visit = b.radio("추천받은 곳에 가 볼 의향", FB_VISIT, index=3)
+        sat = a.radio("추천 결과 만족도", FB_SAT, index=None)          # 미리 골라 두지 않는다
+        visit = b.radio("추천받은 곳에 가 볼 의향", FB_VISIT, index=None)
         used = st.multiselect("사용한 추천 방식", MODES)
         a, b = st.columns(2)
         nick = a.text_input("닉네임(선택)", max_chars=20, placeholder="비워 두면 '여행자'")
@@ -1149,7 +1192,9 @@ def page_feedback():
         ok = st.form_submit_button("의견 남기기", type="primary")
     if ok:
         last = st.session_state.get("fb_last", 0.0)
-        if not fb_pw_ok(pw):
+        if sat is None or visit is None:
+            st.warning("만족도와 방문 의향을 골라 주세요.")
+        elif not fb_pw_ok(pw):
             st.warning("비밀번호를 숫자 4~8자리로 입력해 주세요. 나중에 수정·삭제할 때 필요해요.")
         elif time.time() - last < 60:
             st.warning("의견은 1분에 한 번만 남길 수 있어요.")
@@ -1208,14 +1253,17 @@ def fb_edit(df):
             act = st.radio("할 일", ["수정", "삭제"], horizontal=True)
             st.caption("수정할 때만 아래 칸을 씁니다.")
             a, b = st.columns(2)
-            sat = a.radio("만족도(수정)", FB_SAT, index=3, key="fbe_sat")
-            visit = b.radio("방문 의향(수정)", FB_VISIT, index=3, key="fbe_visit")
+            sat = a.radio("만족도(수정)", FB_SAT, index=None, key="fbe_sat")
+            visit = b.radio("방문 의향(수정)", FB_VISIT, index=None, key="fbe_visit")
             txt = st.text_area("의견(수정)", max_chars=300, key="fbe_txt")
             go_ = st.form_submit_button("확인")
         if go_:
             tries = st.session_state.get("fb_tries", 0)
             if tries >= 5:
                 st.error("비밀번호를 여러 번 틀려서 잠시 수정·삭제를 막았어요. 새로고침 후 다시 시도해 주세요.")
+                return
+            if act == "수정" and (sat is None or visit is None):
+                st.warning("수정할 만족도와 방문 의향을 골라 주세요.")
                 return
             try:
                 ws = fb_sheet()
