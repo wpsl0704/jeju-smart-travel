@@ -760,7 +760,7 @@ def render_personal(res, kind):
     for col, (_, r) in zip(cols, top.iterrows()):
         col.metric(r["hubTatsNm"], f"{r['월평균_도착수'] / org_cnt:.2f}배", f"{r['월평균_도착수'] - org_cnt:,.0f}건",
                    delta_color="inverse", help="출발지 대비 월평균 도착 수 비율과 차이")
-        with st.expander("월별 관광수요 여유 점수(추천지)"):
+    with st.expander("월별 관광수요 여유 점수(추천지)"):
         mm = pd.DataFrame([{"월": f"{m}월", "관광지": r["hubTatsNm"], "수요여유점수": r.get(f"수요여유_{m}월")}
                            for _, r in top.iterrows() for m in range(1, 13)])
         mm = mm.dropna()
