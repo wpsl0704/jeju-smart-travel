@@ -760,18 +760,17 @@ def render_personal(res, kind):
     for col, (_, r) in zip(cols, top.iterrows()):
         col.metric(r["hubTatsNm"], f"{r['월평균_도착수'] / org_cnt:.2f}배", f"{r['월평균_도착수'] - org_cnt:,.0f}건",
                    delta_color="inverse", help="출발지 대비 월평균 도착 수 비율과 차이")
-    with st.expander("월별 관광수요 여유 점수(추천지)"):
+       with st.expander("월별 관광수요 여유 점수(추천지)"):
         mm = pd.DataFrame([{"월": f"{m}월", "관광지": r["hubTatsNm"], "수요여유점수": r.get(f"수요여유_{m}월")}
                            for _, r in top.iterrows() for m in range(1, 13)])
         mm = mm.dropna()
         if mm.empty:
             st.caption("월별 자료가 없습니다.")
         else:
-            st.vega_lite_chart(mm, {"mark": {"type": "line", "point": True},
-                                    "encoding": {"x": {"field": "월", "type": "ordinal", "sort": [f"{m}월" for m in range(1, 13)]},
-                                                 "y": {"field": "수요여유점수", "type": "quantitative", "title": "수요여유점수(높을수록 덜 붐빔)"},
-                                                 "color": {"field": "관광지", "type": "nominal", "legend": {"orient": "bottom"}}},
-                               "height": 240}, use_container_width=True)
+            wide = mm.pivot(index="월", columns="관광지", values="수요여유점수").reindex([f"{m}월" for m in range(1, 13)])
+            wide.index = range(1, 13)
+            wide.index.name = "월"
+            st.line_chart(wide, height=260)
             st.caption("앱 파일에는 월별 도착 수가 아니라 출발지 대비로 계산한 월별 '수요여유점수'만 있어 점수로 보여 줍니다. "
                        "도착 수는 내비게이션 도착 기록이며 실시간 혼잡도나 실제 방문객 수가 아닙니다.")
     # 7) 처리 시간
