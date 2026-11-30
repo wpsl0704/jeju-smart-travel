@@ -218,7 +218,7 @@ TTL_TRAFFIC = 300                                             # 현재 교통은
 
 
 def stale_check(res, info=None):
-    """저장된 결과를 다시 그릴 때 조회시각·최신성 확인 → (경고 문장 목록, 현재 교통을 써도 되는지)"""
+    """저장된 결과를 다시 그릴 때 조회시각·최신성 확인 → ([(이름, 조회 HH:MM)], 현재 교통을 써도 되는지)"""
     out = []
     def old(iso, ttl):
         a = rc.rc_age_s(iso)
@@ -226,17 +226,38 @@ def stale_check(res, info=None):
     w = res.get("wx") or {}
     if info is not None and w.get("상태") not in (None, "반영 안 함", "직접 선택(가정)") and w.get("조회시각") \
             and old(w["조회시각"], rc.RC_APP_TTL["예보"]):
-        out.append(f"날씨 예보는 {w['조회시각'][11:16]}에 조회한 것으로 {rc.RC_APP_TTL['예보'] // 60}분 넘게 지났습니다.")
+        out.append(("날씨 예보", w["조회시각"][11:16]))
     k = (info or {}).get("특보") or {}
     if k.get("조회시각") and k.get("상태") not in (None, "조회 안 함") and old(k["조회시각"], rc.RC_APP_TTL["특보"]):
-        out.append(f"기상특보는 {k['조회시각'][11:16]}에 조회한 것으로 {rc.RC_APP_TTL['특보'] // 60}분 넘게 지났습니다.")
+        out.append(("기상특보", k["조회시각"][11:16]))
     live_ok = True
     if res.get("live"):
         if old(res.get("live_at"), TTL_TRAFFIC):
             live_ok = False
-            t = res.get("live_at") or ""
-            out.append(f"현재 교통은 {t[11:16] or '알 수 없는 시각'}에 조회한 것으로 {TTL_TRAFFIC // 60}분 넘게 지나 표시하지 않습니다.")
+            out.append(("교통", (res.get("live_at") or "")[11:16] or "이전"))
     return out, live_ok
+
+
+def stale_msg(items):
+    """오래된 정보 안내(부드러운 말투)"""
+    info_ = [f"{n} {t}" for n, t in items if n != "교통"]
+    traffic = [t for n, t in items if n == "교통"]
+    msg = []
+    if info_:
+        msg.append(f"🕒 {' · '.join(info_)} 기준 정보예요. 시간이 지나 지금과 다를 수 있어요.")
+    if traffic:
+        msg.append(f"🚦 교통 이동시간은 {traffic[0]}에 확인한 것이라 지금과 다를 수 있어요.")
+    return " ".join(msg) + " 아래 버튼을 누르면 같은 조건으로 최신 정보를 다시 확인해요."
+
+
+def stale_notice(items, key, refresh):
+    """오래된 정보 안내 + '최신 정보로 다시 받기' 버튼(같은 조건으로 다시 계산)"""
+    if not items:
+        return
+    st.info(stale_msg(items))
+    if refresh is not None and st.button("최신 정보로 다시 받기", key=key, icon=":material/refresh:", use_container_width=True):
+        if refresh():
+            st.rerun()
 
 
 # ─────────────────────────────────────────────────────────────
@@ -422,6 +443,9 @@ button[data-testid^="stBaseButton-pills"] {border-radius: 999px; padding: 6px 15
 .st-key-wizcard .st-key-wiznav {margin-top: 18px;}
 .st-key-wiznav .stButton > button {border-radius: 999px; min-height: 54px; font-size: 16px;}
 .sumbar .pill {background: var(--jt-l); color: var(--jt-d);}
+.pcard.basic .pbody {padding: 18px 20px;}
+.ptag .rkb {display: inline-block; background: var(--jt); color: #fff; border-radius: 999px; padding: 2px 10px; margin-right: 8px;
+            font-size: 12.5px; font-weight: 800;}
 </style>
 """, unsafe_allow_html=True)
 
@@ -984,7 +1008,7 @@ def show_weather(res, info):
         st.caption(f"예보: {res['wx']['상태']}")
 
 
-def render_personal(res, kind):
+def render_personal(res, kind, refresh=None):
     """여행 취향 맞춤(kind='ml')·활동 선택(kind='act') 결과 — 안전 안내 → 날씨 → 추천 카드 → 지도 → 추천 근거(점수·예측)"""
     core = load_core()
     D, origins = core["D"], core["origins"]
@@ -997,11 +1021,9 @@ def render_personal(res, kind):
         st.error(notes[0])
         notes = notes[1:]
     stale, live_ok = stale_check(res, info)
-    if stale:
-        st.warning("저장된 추천 결과입니다. " + " ".join(stale) + " 최신 정보로 보려면 '추천 받기'를 다시 눌러 주세요.")
+    stale_notice(stale, f"refresh_{kind}", refresh)
     # 2) 추천 관광지 3곳(여행 취향 맞춤은 위 질문 카드에 제목이 있다)
-    if kind != "ml":
-        sec(f"{res['origin']} 대신, 이런 곳은 어떠세요?")
+    # (제목은 위 질문 카드에 있다)
     row0 = stt.iloc[0] if len(stt) else None
     if top.empty:
         st.error("조건에 맞는 추천 관광지가 없습니다.")
@@ -1180,6 +1202,44 @@ def page_home():
     st.caption("추천 결과는 데이터에 기반한 후보입니다. 운영 여부·혼잡도·안전은 방문 전 공식 안내를 확인하세요.")
 
 
+BASIC_META = {"⚖️ 균형 추천 (이동시간 50% · 수요 50%)": (":material/balance:", "균형 있게", "이동시간 50% · 한적함 50%"),
+              "🚗 이동시간 우선 (이동시간 60% · 수요 40%)": (":material/directions_car:", "가까운 곳 우선", "이동시간 60% · 한적함 40%"),
+              "🌿 수요 분산 우선 (이동시간 40% · 수요 60%)": (":material/forest:", "한적한 곳 우선", "이동시간 40% · 한적함 60%")}
+
+
+def basic_compute(B, selected, weight_choice):
+    """기본 추천 계산(기존 app_test.py와 같은 방식, basic_core) → 결과 dict"""
+    t0 = time.perf_counter()
+    cands, excluded = bc.candidates_for(B["df"], selected, B["obs"])
+    res = {"selected": selected, "w": bc.WEIGHT_OPTIONS[weight_choice], "w_label": weight_choice, "excluded": excluded, "timings": {}}
+    if not cands.empty:
+        jobs = bc.traffic_jobs(cands, selected, B["loc"])
+        t1 = time.perf_counter()
+        got = naver_cached(tuple(jobs.values())) if jobs else {"분": [], "조회시각": rc.rc_now().isoformat(timespec="seconds")}
+        mins = got["분"]
+        res["timings"]["현재 교통 조회"] = time.perf_counter() - t1
+        res["live"] = dict(zip(jobs.keys(), mins))
+        res["live_at"] = got["조회시각"]
+        res["cands"], res["used_live"] = bc.score(cands, res["live"], res["w"])
+    else:
+        res["cands"] = cands
+    res["timings"]["전체"] = time.perf_counter() - t0
+    return res
+
+
+def basic_card_html(rank, c, tt):
+    """기본 추천 카드(사진·운영·요금 자료가 없는 방식이라 거리·시간·관광객 수 중심)"""
+    tag = " · ".join(x for x in [known(c.get("카테고리 3단계")), known(c.get("signguNm"))] if x)
+    oc, dc = c.get("출발관광지_도착수"), c.get("관광객 도착 수")
+    chips = f'<span class="chip">🚗 {c["자동차거리_km"]:.1f}km · {esc(tt)}</span>'
+    if pd.notna(oc) and oc and pd.notna(dc):
+        chips += f'<span class="chip ok">👥 관광객 수 출발지의 {dc / oc:.2f}배</span>'
+    return (f'<div class="card pcard basic"><div class="pbody"><div class="ptag"><span class="rkb">{rank}위</span>{esc(tag)}</div>'
+            f'<div class="pname">{esc(c["목적지명_정리"])}</div><div class="chips">{chips}</div>'
+            f'<div class="pact"><a class="map" href="{naver_url(c["목적지명_정리"])}" target="_blank" rel="noopener">네이버 지도에서 보기 ↗</a></div>'
+            f'</div></div>')
+
+
 def page_basic():
     B = load_basic()
     if B["missing"]:
@@ -1190,55 +1250,56 @@ def page_basic():
     ss = st.session_state
     ss.setdefault("b_origin", "함덕해수욕장" if "함덕해수욕장" in options else options[0])
     ss.setdefault("b_weight", list(bc.WEIGHT_OPTIONS)[0])
-    with st.container(border=True):
-        q("원래 어디를 가려고 하셨나요?", hint="그곳에서 자동차로 가깝고, 관광객이 상대적으로 적은 곳을 찾아 드려요.")
-        selected = st.selectbox("방문하려는 관광지를 선택하세요", options, key="b_origin", label_visibility="collapsed")
-        q("무엇을 더 중요하게 볼까요?")
-        weight_choice = choice("추천 기준을 선택하세요", list(bc.WEIGHT_OPTIONS), "b_weight")
-        go_btn = st.button("숨은 여행지 찾기", key="b_go", type="primary", use_container_width=True)
-    if go_btn:
-        weight_choice = weight_choice or list(bc.WEIGHT_OPTIONS)[0]
-        t0 = time.perf_counter()
-        cands, excluded = bc.candidates_for(df, selected, B["obs"])
-        res = {"selected": selected, "w": bc.WEIGHT_OPTIONS[weight_choice], "excluded": excluded, "timings": {}}
-        if not cands.empty:
-            jobs = bc.traffic_jobs(cands, selected, B["loc"])
-            t1 = time.perf_counter()
-            got = naver_cached(tuple(jobs.values())) if jobs else {"분": [], "조회시각": rc.rc_now().isoformat(timespec="seconds")}
-            mins = got["분"]
-            res["timings"]["현재 교통 조회"] = time.perf_counter() - t1
-            res["live"] = dict(zip(jobs.keys(), mins))
-            res["live_at"] = got["조회시각"]
-            res["cands"], res["used_live"] = bc.score(cands, res["live"], res["w"])
-        else:
-            res["cands"] = cands
-        res["timings"]["전체"] = time.perf_counter() - t0
-        st.session_state["basic_res"] = res
-    res = st.session_state.get("basic_res")
-    if not res:
+    ss.setdefault("b_view", "form")
+    for k, v in BASIC_META.items():
+        ML_META.setdefault(k, v)
+    res = ss.get("basic_res")
+    if ss["b_view"] != "result" or not res:
+        with st.container(key="wizcard"):
+            st.markdown('<div class="wq">원래 어디를 가려고 하셨나요?</div>'
+                        '<div class="wd">그곳에서 자동차로 가깝고, 관광객이 상대적으로 적은 곳을 찾아 드려요.</div>',
+                        unsafe_allow_html=True)
+            selected = st.selectbox("방문하려는 관광지를 선택하세요", options, key="b_origin", label_visibility="collapsed")
+            wsub("무엇을 더 중요하게 볼까요?", "필수")
+            radio_cards("추천 기준을 선택하세요", "b_weight", list(bc.WEIGHT_OPTIONS))
+            with st.container(key="wiznav"):
+                go_btn = st.button("추천 받기  ›", key="b_go", type="primary", use_container_width=True)
+        if go_btn:
+            ss["basic_res"] = basic_compute(B, selected, ss.get("b_weight") or list(bc.WEIGHT_OPTIONS)[0])
+            ss["b_view"] = "result"
+            st.rerun()
         return
     cands, selected = res["cands"], res["selected"]
+    with st.container(key="wizcard"):
+        st.markdown(f'<div class="wq">{esc(selected)} 대신,<br>이런 곳은 어떠세요?</div>'
+                    f'<div class="wd">가깝고 관광객이 상대적으로 적은 곳을 찾았어요.</div>', unsafe_allow_html=True)
+        wl = res.get("w_label")
+        st.markdown('<div class="sumbar">' + "".join(f'<span class="pill">{esc(x)}</span>'
+                    for x in [selected, wl and BASIC_META.get(wl, (None, wl))[1]] if x) + "</div>", unsafe_allow_html=True)
+        with st.container(key="wiznav"):
+            if st.button("조건 바꾸기", key="b_edit", icon=":material/tune:", use_container_width=True):
+                ss["b_view"] = "form"
+                st.rerun()
     if cands.empty:
         st.warning("선택한 관광지에는 현재 추천할 수 있는 대체 관광지가 없습니다. 후보 관광지의 최근 운영 기록이 확인되지 않았습니다.")
         return
     stale, live_ok = stale_check({"live": {k_: v for k_, v in res.get("live", {}).items() if v is not None},
                                   "live_at": res.get("live_at")})
-    if not live_ok:
-        st.warning("저장된 추천 결과입니다. " + " ".join(stale) + " 순위는 그 시각의 교통 기준이므로 최신 교통으로 보려면 '추천 받기'를 다시 눌러 주세요.")
+    def refresh():
+        ss["basic_res"] = basic_compute(B, selected, wl or list(bc.WEIGHT_OPTIONS)[0])
+        return True
+    stale_notice(stale, "refresh_basic", refresh)
     result = cands.iloc[0]
     destination = str(result["목적지명_정리"])
     loc = B["loc"].set_index("hubTatsNm")
-    sec(f"{selected} 대신, 이런 곳은 어떠세요?")
     for rank, (_, c) in enumerate(cands.head(3).iterrows(), start=1):
         lt = c["실시간이동시간_분"]
         tt = (f"약 {float(lt):.0f}분 (현재 교통 반영)" if live_ok else f"약 {float(lt):.0f}분 ({(res.get('live_at') or '')[11:16]} 교통 기준)") \
             if pd.notna(lt) else f"약 {c['자동차시간_분']:.0f}분 (분석 기준)"
-        st.markdown(f'<div class="bcard"><div class="rk">{rank}</div><div class="bd"><div class="bnm">{esc(c["목적지명_정리"])}</div>'
-                    f'<div class="mt">🚗 {c["자동차거리_km"]:.1f}km · {esc(tt)}</div></div>'
-                    f'<a href="{naver_url(c["목적지명_정리"])}" target="_blank" rel="noopener">네이버 지도 ↗</a></div>',
-                    unsafe_allow_html=True)
-    st.caption("추천 순위: " + ("실시간 교통 반영 이동시간과 관광 수요 여유 점수를 결합했습니다." if res["used_live"] else
-                                "실시간 교통 비교가 어려워 기존 분석 거리 점수와 관광 수요 여유 점수를 결합했습니다.")
+        st.markdown(basic_card_html(rank, c, tt), unsafe_allow_html=True)
+    st.caption("기본 추천은 운영시간·입장료 자료를 함께 보지 않아요. 방문 전 지도에서 운영 여부를 확인해 주세요. "
+               "추천 순위: " + ("실시간 교통 반영 이동시간과 관광 수요 여유 점수를 결합했습니다." if res["used_live"] else
+                               "실시간 교통 비교가 어려워 기존 분석 거리 점수와 관광 수요 여유 점수를 결합했습니다.")
                + f" 추천 후보는 총 {len(cands)}개이며, 3개 미만이면 있는 후보만 보여 줍니다.")
     if res["excluded"]:
         st.caption(f"최근 {bc.RECENT_MONTHS}개월 도착 기록이 없어 제외: {', '.join(res['excluded'])}")
@@ -1258,13 +1319,9 @@ def page_basic():
     st.caption("날씨 데이터: Open-Meteo API(관광지 좌표 기준, 현장 실측값 아님) · 교통 최대 5분, 날씨 최대 10분 이전 조회 결과를 재사용할 수 있습니다.")
     lt = result["실시간이동시간_분"]
     duration, src = (float(lt), "현재 교통 반영" if live_ok else "이전 조회 교통 기준") if pd.notna(lt) else (float(result["자동차시간_분"]), "분석 기준")
-    st.markdown(f'<div class="result-card"><div class="rl">가장 추천하는 곳</div><div class="rn">{esc(destination)}</div>'
-                f'<div class="note">{esc(selected)}에서 자동차로 이동할 수 있는 추천 후보지입니다.</div></div>', unsafe_allow_html=True)
-    a, b = st.columns(2)
-    a.metric("자동차 이동거리", f"{float(result['자동차거리_km']):.2f} km")
-    b.metric("예상 이동시간", f"{duration:.1f}분")
-    st.caption(f"이동거리는 분석 시점의 도로 경로 데이터 기준입니다. 예상 이동시간은 {src}입니다.")
-    sec("지도에서 보기")
+    sec(f"지도에서 보기 · 1위 {destination}")
+    st.caption(f"자동차 이동거리 {float(result['자동차거리_km']):.2f}km · 예상 이동시간 {duration:.1f}분({src}). "
+               "이동거리는 분석 시점의 도로 경로 데이터 기준입니다.")
     route = bc.route_for(B["routes"], selected, destination)
     try:
         import folium
@@ -1293,7 +1350,7 @@ def page_basic():
     except ImportError:
         st.info("지도 라이브러리가 설치되지 않아 지도를 표시하지 않았습니다.")
     sec("왜 이곳을 추천했나요?")
-    with st.expander("관광수요 비교 (원래 가려던 곳 vs 추천지)"):
+    with st.expander("관광수요 비교 (원래 가려던 곳 vs 1위 추천지)"):
         oc, dc = int(result["출발관광지_도착수"]), int(result["관광객 도착 수"])
         chart_bar(pd.DataFrame({"관광지": [selected, destination], "관광객 도착 수": [oc, dc], "구분": ["출발지", "추천지"]}),
                   "관광객 도착 수", "관광지", "관광객 도착 수", color="by", height=150, sort=[selected, destination])
@@ -1483,7 +1540,8 @@ def page_ml():
                     ss["m_step"] = 1
                     st.rerun()
         if ss.get("ml_res"):
-            render_personal(ss["ml_res"], "ml")
+            render_personal(ss["ml_res"], "ml",
+                            refresh=lambda: run_and_store("ml", "ml_res", cond_get("m_"), ml_model_input()))
         return
     with st.container(key="wizcard"):
         stepper(step)
@@ -1537,25 +1595,61 @@ def page_ml():
             st.rerun()
 
 
+ACT_META = {"자연경관": ":material/landscape:", "트레킹": ":material/hiking:", "박물관·테마공원": ":material/museum:",
+            "해변활동": ":material/beach_access:", "식도락": ":material/restaurant:", "레포츠": ":material/kayaking:",
+            "기타": ":material/more_horiz:"}
+
+
+def act_summary(c, acts, only):
+    pills = [c["origin"], c["date"].strftime("%m월 %d일"), " · ".join(acts), only and "선택한 활동만"]
+    extra = [x for x in [c["time_mode"] != "입력 안 함" and f"{c['time_mode']} {c['time'].strftime('%H:%M')}",
+                         c["companions"] and "함께: " + ", ".join(c["companions"]),
+                         c["budget"] != "제한 없음" and c["budget"], c["amen"] and "편의시설: " + ", ".join(c["amen"]),
+                         c["wx_preset"] and f"날씨 가정: {c['wx_preset']}"] if x]
+    st.markdown('<div class="sumbar">' + "".join(f'<span class="pill">{esc(x)}</span>' for x in pills + extra if x) + "</div>",
+                unsafe_allow_html=True)
+
+
 def page_act():
+    """활동 선택 추천 — 한 화면(단계 없음). 여행 취향 맞춤 추천과 같은 카드 디자인"""
     core = load_core()
     D, origins, ss = core["D"], core["origins"], st.session_state
     cond_init("a_", origins)
-    ss.setdefault("a_acts", [])
+    ss.setdefault("a_acts", [])                                     # 버튼으로 고르는 값(위젯 아님)
     ss.setdefault("a_only", False)
-    keep(["a_acts", "a_only"])
+    ss.setdefault("a_view", "form")
+    keep(["a_only"])
     classes = D["conf35"]["classes"]
-    with st.container(border=True):
+    for a in classes:                                               # 카드 버튼 아이콘
+        ML_META.setdefault(a, (ACT_META.get(a), a, ""))
+    if ss["a_view"] == "result" and ss.get("act_res"):              # 결과: 추천 관광지 3곳
+        c = cond_get("a_")
+        with st.container(key="wizcard"):
+            st.markdown(f'<div class="wq">{esc(c["origin"])} 대신,<br>이런 곳은 어떠세요?</div>'
+                        f'<div class="wd">고른 활동으로 가까운 숨은 여행지를 찾았어요.</div>', unsafe_allow_html=True)
+            act_summary(c, list(ss.get("a_acts") or []), bool(ss.get("a_only")))
+            with st.container(key="wiznav"):
+                if st.button("조건 바꾸기", key="a_edit", icon=":material/tune:", use_container_width=True):
+                    ss["a_view"] = "form"
+                    st.rerun()
+        render_personal(ss["act_res"], "act", refresh=lambda: run_and_store(
+            "act", "act_res", cond_get("a_"), None, list(ss.get("a_acts") or []), bool(ss.get("a_only"))))
+        return
+    with st.container(key="wizcard"):
+        st.markdown('<div class="wq">하고 싶은 활동으로<br>숨은 제주를 찾아볼까요?</div>'
+                    '<div class="wd">원래 가려던 곳과 날짜, 하고 싶은 활동을 골라 주세요.</div>', unsafe_allow_html=True)
         render_where("a_", origins)
-        q("어떤 활동을 하고 싶으세요?", hint="여러 개를 골라도 돼요.")
-        choice("활동(복수 선택)", classes, "a_acts", multi=True, fmt=lambda a: f"{ACT_ICON.get(a, '')} {a}".strip())
-        st.caption(" · ".join(f"{ACT_ICON.get(a, '')} {a}: {ACT_DESC.get(a, '')}" for a in classes))
+        wsub("어떤 활동을 하고 싶으세요?", "여러 개 선택")
+        grid_buttons("a_acts", classes, cols=2, multi=True)
+        st.caption(" · ".join(f"{a}: {ACT_DESC.get(a, '')}" for a in classes))
         st.checkbox("선택한 활동만 추천(부족하면 3곳보다 적게 나옴)", key="a_only")
-    render_details("a_", D)
-    if st.button("추천 받기", key="a_go", type="primary", use_container_width=True):
-        run_and_store("act", "act_res", cond_get("a_"), None, list(ss.get("a_acts") or []), bool(ss.get("a_only")))
-    if ss.get("act_res"):
-        render_personal(ss["act_res"], "act")
+        st.markdown('<div class="wline"></div><div class="wopt">더 정확한 추천을 위한 선택 옵션</div>', unsafe_allow_html=True)
+        render_details("a_", D, header=False)
+        with st.container(key="wiznav"):
+            go_ = st.button("추천 받기  ›", key="a_go", type="primary", use_container_width=True)
+    if go_ and run_and_store("act", "act_res", cond_get("a_"), None, list(ss.get("a_acts") or []), bool(ss.get("a_only"))):
+        ss["a_view"] = "result"
+        st.rerun()
 
 
 def page_recommend():
