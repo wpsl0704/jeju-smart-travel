@@ -585,14 +585,14 @@ def render_personal(res, kind):
     # 2) 선호 그래프
     classes = load_core()["D"]["conf35"]["classes"]
     if kind == "ml":
-        sec("🧭 관광 활동별 예상 선호 확률")
+        sec("🧭 나와 비슷한 여행자가 좋아한 활동")
         pdf = pd.DataFrame({"활동": classes, "확률(%)": np.round(res["proba"] * 100, 1)})
         chart_bar(pdf, "확률(%)", "활동", "예상 선호 확률(%)", height=230, fmt=".1f")
-        st.caption("머신러닝(랜덤포레스트) 예측값입니다. 2025년 응답자 기준 1순위 정확도 38.1%, 상위 3개 적중 75.1%로, "
-                   "확률이 높다고 꼭 그 활동을 좋아한다는 뜻은 아닙니다. 추천에는 최고 확률을 100으로 바꾼 상대 점수를 씁니다.")
+        st.caption("제주 방문객 실태조사에서 나와 여행 스타일이 비슷한 여행자들이 가장 만족한 활동의 비율입니다. "
+                   "참고용이며, 비율이 높은 활동을 하는 관광지가 추천에서 더 앞에 옵니다.")
     else:
-        st.caption("선호 점수: 직접 고른 활동 100점, 고르지 않은 활동 0점(보조 활동은 절반 반영). 머신러닝 예측이 아니며, "
-                   "분석에서 성능을 검증한 방식이 아닙니다.")
+        st.caption("직접 고른 활동을 하는 관광지가 추천에서 앞에 옵니다. 이 방식은 새로 만든 기능이라"
+                   "분석에서 성능을 검증하지 않았습니다.")
     # 3) TOP3 카드
     sec(f"✨ {res['origin']}에서 가까운 추천 TOP{len(top)}")
     row0 = stt.iloc[0] if len(stt) else None
@@ -860,14 +860,13 @@ def page_personal(kind):
     uv = spec["ui_values"]
     key = "ml_res" if kind == "ml" else "act_res"
     if kind == "ml":
-        st.markdown("나의 여행 스타일과 동반자, 날씨 등 여행 상황에 맞는 관광지를 추천합니다. "
-                    "여행 스타일로 관광 활동별 선호를 머신러닝으로 예측해 추천 점수의 절반(50%)에 반영합니다.")
+        st.markdown("나의 여행 스타일과 동반자, 날씨 등 여행 상황에 맞는 관광지를 추천합니다. ")
     else:
         st.markdown("자연경관, 박물관 관람, 해변 활동 등 원하는 관광 활동을 직접 선택하여 추천받습니다.")
     with st.form(f"{kind}_form"):
         model_inp, acts, acts_only = None, None, False
         if kind == "ml":
-            st.markdown("**🧭 나의 여행 스타일** (머신러닝 예측에 쓰는 입력)")
+            st.markdown("**🧭 나의 여행 스타일**")
             a, b = st.columns(2)
             model_inp = {
                 "연령대": a.selectbox(LABEL["연령대"], uv["연령대"], index=uv["연령대"].index("30대"), key="m_age"),
