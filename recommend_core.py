@@ -127,8 +127,10 @@ def rc_parse_time(t):
         return int(t)
     if isinstance(t, dt.time):
         return t.hour * 60 + t.minute
-    h, m = map(int, str(t).split(":"))
-    return h * 60 + m
+    m = re.fullmatch(r"\s*(\d{1,2}):(\d{2})\s*", str(t))         # '10:99', '12:-5', '9:5' 같은 형식은 막는다
+    if not m or int(m.group(1)) > 23 or int(m.group(2)) > 59:
+        raise ValueError(f"시각 형식 오류: {t!r}")
+    return int(m.group(1)) * 60 + int(m.group(2))
 
 
 def rc_conditions(conf37, companions=(), intensity="상관없음", intensity_required=False, extra=None, ages=None,
@@ -252,9 +254,10 @@ def rc_tm(s):
 
 
 def rc_open_window(row, d=None, minute=None):
-    """37-2 (5) dt_open_status와 같은 규칙 → (운영 / 휴무 / 운영시간 외 / 입장 마감 후 / 미확인, 사유, 입장 가능 마감 분)
-    마지막 값은 그 시각에 적용되는 규칙의 입장 마감(없으면 운영 종료) 시각(자정부터 분). 모르면 None."""
-    notes = []
+    """37-2 (5) dt_open_status와 같은 규칙 → (운영 / 휴무 / 운영시간 외 / 입장 마감 후 / 미확인, 사유, 폐장 분)
+    입장 마감은 '입장 마감 후' 판정에만 쓰고, 마지막 값(관람 가능 시간 계산용)은 그 시각에 적용되는 규칙의 폐장 시각(자정부터 분).
+    일부 시설·구역만 운영 또는 휴무 정보가 있으면 '운영'으로 확정하지 않고 '미확인'으로 둔다."""
+    notes, partial = [], []
     if d is not None:
         cs = row["휴무_상태"]
         if cs in ("미확인", "원문만"):
@@ -277,7 +280,9 @@ def rc_open_window(row, d=None, minute=None):
         if hit and cs == "구조화":
             return "휴무", f"정기 휴무: {row['휴무_원문'][:40]}", None
         if hit:
-            notes.append(f"일부 구역 휴무 가능: {row['휴무_원문'][:40]}")
+            partial.append(f"일부 구역 휴무 가능: {row['휴무_원문'][:40]}")
+        elif cs == "일부":
+            partial.append(f"휴무 정보 일부만 확인: {row['휴무_원문'][:40]}")
         if row["명절휴무"]:
             hk = rc_holiday_kind(d)
             if hk == "미확인":
@@ -300,9 +305,14 @@ def rc_open_window(row, d=None, minute=None):
                and (r["요일"] is None or (wd is not None and wd in r["요일"]))]
         if hs == "일부" or not app:
             lo = max(rc_tm(r["시작"]) for r in rules)
-            hi = min(rc_tm(r["입장마감"] or r["종료"]) for r in rules)
+            hi = min(rc_tm(r["입장마감"] or r["종료"]) for r in rules)   # 입장 가능 범위(공통)
+            close = min(rc_tm(r["종료"]) for r in rules)                 # 폐장(공통)
             if lo <= minute < hi:
-                return "운영", " / ".join(notes + ["모든 운영시간 규칙에서 공통으로 열린 시간"]), hi
+                if hs == "일부":                       # 일부 시설·구역 운영시간만 확인 → 전체 운영으로 확정하지 않음
+                    return "미확인", " / ".join(notes + partial + [f"일부 시설 운영시간만 확인: {row['운영시간_원문'][:40]}"]), close
+                if partial:
+                    return "미확인", " / ".join(notes + partial), close
+                return "운영", " / ".join(notes + ["모든 운영시간 규칙에서 공통으로 열린 시간"]), close
             return "미확인", f"해당 날짜에 적용되는 운영시간을 특정할 수 없음: {row['운영시간_원문'][:40]}", None
         res = []
         for r in app:
@@ -312,13 +322,17 @@ def rc_open_window(row, d=None, minute=None):
             elif lastin and minute >= rc_tm(lastin):
                 res.append(("입장 마감 후", f"입장 마감 {lastin}", None))
             else:
-                res.append(("운영", "", rc_tm(lastin) if lastin else end))
+                res.append(("운영", "", end))
         if not any(x[0] == "운영" for x in res):
             return res[0]
         close = max(x[2] for x in res if x[0] == "운영")
         if row["운영시간_안내"]:
             notes.append(row["운영시간_안내"])
+        if partial:
+            return "미확인", " / ".join(notes + partial), close
         return "운영", " / ".join(notes), close
+    if partial:
+        return "미확인", " / ".join(notes + partial), None
     return "운영", " / ".join(notes), None
 
 
@@ -767,6 +781,8 @@ def rc_weather_info(situations=None, source="예보 판정", kma_warnings=(), km
     if surge:
         from_kma.append("폭풍해일특보 수준")
     kinfo["폭풍해일"] = surge
+    kinfo["특보상황"] = list(dict.fromkeys(from_kma))         # 실제 특보에서 온 상황(예보와 겹쳐도 따로 보관)
+    kinfo["안내특보"] = info_only                             # 건조·황사: 추천 조건은 바꾸지 않고 안내만
     if situations is not None and wx_max_age is not None:
         age = rc_age_s(wx_fetched_at)
         if age is None or age > wx_max_age:
@@ -825,10 +841,16 @@ def rc_pet_check(row, pet):
             note.append(f"몸무게 {m.group(0)}만 동반 가능(몸무게 미입력)")
         elif w > lim or (m.group(2) == "미만" and w >= lim):
             why.append(f"몸무게 제한 {m.group(0)} (입력 {w:g}kg)")
-    sz = re.findall(r"(소형|중형|대형)\s*(?:견|반려견|동물)?\s*(?:만|까지)?\s*(?:동반\s*)?"
-                    r"(?:가능|입장(?!\s*(?:불가|제한|금지)))", txt)
+    one = r"(?:소형|중형|대형)\s*(?:견|반려견|동물)?"            # '소형견·중형견 동반 가능'처럼 나열한 크기는 모두 허용
+    found = re.findall(rf"((?:{one}\s*(?:·|,|/|및|과|와|또는)\s*)*{one})\s*(만|까지|이하)?\s*(?:동반\s*)?"
+                       r"(?:가능|입장(?!\s*(?:불가|제한|금지)))", txt)
+    found = [(x, k) for g, k in found for x in re.findall(r"소형|중형|대형", g)]
+    sz = [a for a, _ in found]
     if sz:
-        allow = RC_PET_SIZE[:max(RC_PET_SIZE.index(x) for x in sz) + 1]
+        if any(k in ("까지", "이하") for _, k in found):
+            allow = RC_PET_SIZE[:max(RC_PET_SIZE.index(x) for x in sz) + 1]
+        else:
+            allow = list(dict.fromkeys(sz))
         if size is None:
             note.append(f"{'·'.join(dict.fromkeys(sz))}만 동반 가능(크기 기준은 시설 문의, 크기 미입력)")
         elif size not in allow:
@@ -893,12 +915,12 @@ def rc_recommend(D, proba, month=None, visit_date=None, visit_time=None, origin=
                  ops=None, open_unknown="안내", k=None,
                  depart_time=None, pet=None, budget_total=None, budget_max_person=None, reservation="안내",
                  kma_result=None, kma_max_age=None, wx_fetched_at=None, wx_max_age=None, min_stay=30, today=None,
-                 activity_only=None, poi_situations=None):
+                 activity_only=None, poi_situations=None, preference="모델", party_band=None):
     """출발지별 TOP-k와 단계별 후보 수·제외 사유, 전체 안내를 돌려준다.
     새 입력을 주지 않으면 37-5 결과와 같다(37-7 (4) 재현 검증).
     open_unknown: 방문 날짜·시각을 줬는데 운영 여부가 '미확인'인 곳 → '안내'(남기고 표시) 또는 '제외'.
     visit_time: 관광지에 있고 싶은 시각(이동 시간 미반영) / depart_time: 출발 시각 → 출발지별 도착 예정 = 출발 + 자동차 이동 시간.
-      도착 예정 시각이 입장 마감 min_stay분 전보다 늦으면 '관람 가능 시간 부족'으로 제외.
+      도착 예정 시각이 입장 마감 이후면 '입장 마감 후', 폐장 min_stay분 전보다 늦으면 '관람 가능 시간 부족'으로 제외.
     pet: {"종류": "개"/"고양이"/..., "무게kg", "크기": 소형/중형/대형, "이동장": True/False, "맹견": True/False} — 원문 조건으로 제외.
     budget_total(일행 전체) / budget_per_person(1인 평균) / budget_max_person(개인별 최대): 준 것만 모두 확인.
     reservation: 사전 예약이 필요한 곳 → '안내' 또는 '제외'.
@@ -916,7 +938,12 @@ def rc_recommend(D, proba, month=None, visit_date=None, visit_time=None, origin=
     if open_unknown not in ("안내", "제외") or reservation not in ("안내", "제외"):
         raise ValueError("입력 오류: open_unknown·reservation은 '안내' 또는 '제외'")
     w, k = conf["weights"], k or conf["top_k"]
-    rc_check_proba(proba, len(conf["classes"]))
+    if preference == "모델":
+        rc_check_proba(proba, len(conf["classes"]))
+    elif preference == "직접선택":
+        rc_check_choice(proba, len(conf["classes"]))
+    else:
+        raise ValueError("입력 오류: preference는 '모델' 또는 '직접선택'")
     stages = RC_STAGES
     if activity_only is not None:
         acts = list(activity_only)
@@ -929,11 +956,20 @@ def rc_recommend(D, proba, month=None, visit_date=None, visit_time=None, origin=
     dep = rc_parse_time(depart_time)
     month = vd.month if vd is not None else month
     ua = rc_age(user_age)
+    ua_exact = ua if (isinstance(user_age, (int, np.integer)) and not isinstance(user_age, bool)) or \
+        (isinstance(user_age, str) and user_age.strip().isdigit()) else None   # '30대' 같은 연령대 대표값은 요금에 쓰지 않음
     cages = [rc_age(a) for a in (companion_ages or [])]
     if companion_ages is not None:
         with_minor = any(a is not None and a < 19 for a in cages)
     user_minor = (ua is not None and ua < 19) or (user_age in conf["minor_age_values"])
-    party = [ua] + cages
+    party = [ua_exact] + cages
+    fee_party, party_msg = party, ""
+    if party_band is not None:                        # 여행 인원과 나이를 넣은 일행 수가 다르면 일행 입장료를 계산하지 않는다
+        party_msg = rc_party_check(party_band, len(party))
+        if party_msg:
+            if any(b is not None for b in (budget_total, budget_per_person, budget_max_person)):
+                raise ValueError(f"입력 오류: {party_msg} — 예산을 쓰려면 여행 인원과 나이 입력을 맞춰 주세요")
+            fee_party = [None]
     sits, wx_state, notices, kinfo = rc_weather_info(situations, wx_source, kma_warnings, kma_status, vd, kma_result,
                                                      kma_max_age, wx_fetched_at, wx_max_age,
                                                      visit_time if depart_time is None else depart_time,
@@ -943,9 +979,9 @@ def rc_recommend(D, proba, month=None, visit_date=None, visit_time=None, origin=
         age = rc_age_s(wx_fetched_at)
         if age is None or age > wx_max_age:
             poi_situations = None
-    fc = [s for s in (situations or []) if s != RC_NONE]
-    kma_sits = [s for s in sits if s != RC_NONE and s not in fc]   # 기상청 특보에서 온 상황(모든 관광지 공통)
-    org_label = ", ".join(s for s in sits if s != RC_NONE) or ("맑음·특이 없음" if sits else "날씨 미확인")
+    kma_sits = list(kinfo.get("특보상황", []))               # 기상청 특보에서 온 상황(모든 관광지 공통, 예보와 겹쳐도 유지)
+    info_tag = (" · " + ", ".join(kinfo["안내특보"]) + " 발효") if kinfo.get("안내특보") else ""
+    org_label = (", ".join(s for s in sits if s != RC_NONE) or ("맑음·특이 없음" if sits else "날씨 미확인")) + info_tag
 
     d = D["pairs"] if origin is None else D["pairs"][D["pairs"]["출발관광지"].eq(origin)]
     base_origins = d["출발관광지"].unique()
@@ -979,15 +1015,15 @@ def rc_recommend(D, proba, month=None, visit_date=None, visit_time=None, origin=
         sits_p, wlab, wsrc = sits, org_label, "출발지 예보"
         if poi_situations is not None and poi_situations.get(c) is not None:
             sits_p = list(dict.fromkeys([s for s in poi_situations[c] if s != RC_NONE] + kma_sits)) or [RC_NONE]
-            wlab, wsrc = ", ".join(s for s in sits_p if s != RC_NONE) or "맑음·특이 없음", "관광지 예보"
+            wlab, wsrc = (", ".join(s for s in sits_p if s != RC_NONE) or "맑음·특이 없음") + info_tag, "관광지 예보"
         wp, wwhy, wpri, wnote, wbasis = rc_wx_check(p, sits_p, c37["날씨"])
         x.update({"날씨통과": wp, "날씨제외사유": wwhy, "날씨우선": wpri, "날씨안내": wnote, "날씨판단근거": wbasis,
                   "적용날씨_관광지": wlab, "날씨근거": wsrc, "_위험": [RC_SEVERE[s] for s in sits_p if s in RC_SEVERE and s not in sits]})
         x.update(rc_cp(p.to_dict(), conds))
-        fd = rc_fee_detail(p, party)
-        bwhy, tk = rc_budget_pick(fd, len(party), budget_total, budget_per_person, budget_max_person)
+        fd = rc_fee_detail(p, fee_party)
+        bwhy, tk = rc_budget_pick(fd, len(fee_party), budget_total, budget_per_person, budget_max_person)
         if tk is None:                                    # 예산을 넘으면 비교용으로 최저 총액 이용권을 보여 준다
-            tk = rc_budget_pick(fd, len(party))[1]
+            tk = rc_budget_pick(fd, len(fee_party))[1]
         x.update({"예상입장료": tk["총액"] if tk else None,
                   "요금상태": (tk["상태"] + (f" / {tk['이름']} 기준" if len(fd["이용권"]) > 1 else "")) if tk else fd["상태"],
                   "요금내역": tk["내역"] if tk else "", "요금이용권": tk["이름"] if tk else "",
@@ -1034,7 +1070,7 @@ def rc_recommend(D, proba, month=None, visit_date=None, visit_time=None, origin=
         d["관람가능분"] = left
         short = oh.eq("운영") & left.lt(min_stay)
         d["운영시간제외사유"] = np.where(d["운영시간제외사유"].isna() & short,
-                                  "관람 가능 시간 부족: 입장 마감까지 " + left.fillna(0).astype(int).astype(str) + f"분(기준 {min_stay}분)",
+                                  "관람 가능 시간 부족: 폐장까지 " + left.fillna(0).astype(int).astype(str) + f"분(기준 {min_stay}분)",
                                   d["운영시간제외사유"])
     if reservation == "제외":
         d["운영시간제외사유"] = np.where(d["운영시간제외사유"].isna() & d["예약필요"].fillna(False).astype(bool),
@@ -1052,7 +1088,7 @@ def rc_recommend(D, proba, month=None, visit_date=None, visit_time=None, origin=
                          for a, b in zip(d["동반제외사유"], d["반려제외사유"])]
     fee_why = [None] * len(d)
     if free_only or any(b is not None for b in (budget_total, budget_per_person, budget_max_person)):
-        n = len(party)
+        n = len(fee_party)
         for i, (fr, fd) in enumerate(zip(d["무료입장"], d["요금정보"])):
             if free_only and fr != "무료":
                 fee_why[i] = "무료 아님" if fr == "유료" else "입장료 미확인(무료 여부 모름)"
@@ -1118,7 +1154,7 @@ def rc_recommend(D, proba, month=None, visit_date=None, visit_time=None, origin=
     if pet is not None:
         pet_note = [" / ".join(x for x in (a, f"반려동물 확인 필요: {b}" if b else "") if x) for a, b in zip(pet_note, top["반려확인"])]
     extra_note = [" / ".join(x for x in (f"도착 예정 {a}" if isinstance(a, str) else "",
-                                         f"입장 마감까지 약 {int(m)}분" if pd.notna(m) and m < 120 else "",
+                                         f"폐장까지 약 {int(m)}분" if pd.notna(m) and m < 120 else "",
                                          "사전 예약 필요" if rv else "", fa if isinstance(fa, str) else "") if x)
                   for a, m, rv, fa in zip(top["도착예정"], pd.to_numeric(top["관람가능분"], errors="coerce"),
                                           top["예약필요"].fillna(False), top["요금안내"] if "요금안내" in top else [""] * len(top))]
@@ -1136,7 +1172,7 @@ def rc_recommend(D, proba, month=None, visit_date=None, visit_time=None, origin=
             "특보": kinfo, "여행자제": kinfo["여행자제"], "추천없음": none_org,
             "시각기준": "도착 예정(출발 시각 + 자동차 이동 시간)" if dep is not None else
                     ("방문 예정 시각(이동 시간 미반영)" if minute is not None else "시각 미입력"),
-            "일행나이": party, "입력": {"방문날짜": str(vd) if vd else None, "방문시각": visit_time, "출발시각": depart_time,
+            "일행나이": party, "일행인원확인": party_msg, "입력": {"방문날짜": str(vd) if vd else None, "방문시각": visit_time, "출발시각": depart_time,
                                   "최대거리": max_km, "무료만": free_only, "일행예산": budget_total, "1인예산": budget_per_person,
                                   "개인최대예산": budget_max_person, "반려동물": pet, "사전예약": reservation,
                                   "운영미확인": open_unknown, **ops}}
@@ -1147,6 +1183,7 @@ def rc_recommend(D, proba, month=None, visit_date=None, visit_time=None, origin=
 # 5. 입력 검사
 # ─────────────────────────────────────────────────────────────
 RC_COMPANIONS = ["어르신", "영유아", "어린이", "휠체어", "임산부", "반려동물"]
+RC_AGE_LABELS = ("19세 이하", "60대 이상", "미상")
 # 설정 파일 '추가 조건'에 없는 편의시설: 속성 파일에 있는 열이고, 허용값은 설정 파일의 동반자 조건에서 그대로 가져온다
 RC_EXTRA_ATTR = {"실내 관광지": "실내외", "장애인 화장실": "장애인화장실", "휠체어 접근": "휠체어",
                  "유모차 이동": "유모차_이동", "평탄한 산책로": "평탄산책로"}
@@ -1211,10 +1248,17 @@ def rc_validate(D, month=None, visit_date=None, visit_time=None, depart_time=Non
     if bad:
         err.append(f"알 수 없는 추가 조건: {bad}")
     for a in [user_age] + list(companion_ages or []):
-        if a is None or isinstance(a, str) and not a.strip().isdigit():
+        if a is None:
             continue
-        if isinstance(a, bool) or not 0 <= int(a) <= 120:
-            err.append(f"나이는 0~120: {a!r}")
+        if isinstance(a, str):
+            t = a.strip()
+            if re.fullmatch(r"\d{1,3}", t) and int(t) <= 120:
+                continue
+            if t in RC_AGE_LABELS or re.fullmatch(r"[2-5]0대", t):  # 모델 입력의 연령대(요금 계산에는 쓰지 않음)
+                continue
+            err.append(f"나이는 0~120의 정수: {a!r}")
+        elif isinstance(a, (bool, np.bool_)) or not isinstance(a, (int, np.integer)) or not 0 <= int(a) <= 120:
+            err.append(f"나이는 0~120의 정수: {a!r}")
     num = lambda v: isinstance(v, (int, float, np.integer, np.floating)) and not isinstance(v, (bool, np.bool_)) \
         and np.isfinite(float(v))
     if max_km is not None and not (num(max_km) and max_km > 0):
@@ -1292,14 +1336,24 @@ def rc_predict(model, spec, inp):
 
 
 def rc_check_proba(p, n):
-    """선호 확률(또는 직접 선택 점수) 검사: 길이 n, 유한, 0 이상, 하나 이상 양수. 모델 확률이면 합계 1(±1e-6)."""
+    """모델 예측 확률 검사: 길이 n, 유한, 0~1, 합계 1(±1e-6)"""
     a = np.asarray(p, dtype=float)
     if a.shape != (n,):
-        raise ValueError(f"입력 오류: 선호 값 개수 {a.shape} ≠ 활동 {n}개")
-    if not np.isfinite(a).all() or (a < 0).any() or a.max() <= 0:
-        raise ValueError(f"입력 오류: 선호 값이 비정상(NaN·음수·모두 0): {np.round(a, 4).tolist()}")
-    if not np.isin(a, (0.0, 1.0)).all() and abs(a.sum() - 1) > 1e-6:
+        raise ValueError(f"입력 오류: 예측 확률 개수 {a.shape} ≠ 활동 {n}개")
+    if not np.isfinite(a).all() or (a < 0).any() or (a > 1).any():
+        raise ValueError(f"입력 오류: 예측 확률이 비정상(NaN·음수·1 초과): {np.round(a, 4).tolist()}")
+    if abs(a.sum() - 1) > 1e-6:
         raise ValueError(f"입력 오류: 예측 확률 합계 {a.sum():.6f} ≠ 1")
+    return a
+
+
+def rc_check_choice(p, n):
+    """직접 선택 점수 검사: 길이 n, 모두 0 또는 1, 1이 하나 이상(모델 확률이 아님)"""
+    a = np.asarray(p, dtype=float)
+    if a.shape != (n,):
+        raise ValueError(f"입력 오류: 선택 점수 개수 {a.shape} ≠ 활동 {n}개")
+    if not np.isin(a, (0.0, 1.0)).all() or a.sum() < 1:
+        raise ValueError(f"입력 오류: 직접 선택 점수는 0 또는 1이고 1개 이상 선택: {a.tolist()}")
     return a
 
 
