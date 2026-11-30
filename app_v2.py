@@ -275,12 +275,15 @@ header[data-testid="stHeader"] {background: transparent;}
 @media (min-width: 768px) {.block-container {padding: 3.6rem 2rem 4rem 2rem;}}
 
 /* 상단 메뉴 */
-.brand {display: flex; align-items: center; gap: 10px; padding: 4px 0; text-decoration: none !important; width: fit-content;}
+.brand, .stMarkdown a.brand, .stMarkdown a.brand:visited, .stMarkdown a.brand:hover {display: flex; align-items: center; gap: 10px;
+  padding: 4px 0; text-decoration: none !important; width: fit-content; color: var(--ink) !important;}
+.brand > span {text-decoration: none !important;}
+.brand .nm > span {display: block; color: var(--ink);}
 .brand:hover .logo {background: var(--jt-d);}
 .brand .logo {width: 34px; height: 34px; border-radius: 11px; background: var(--jt); color: #fff; display: flex;
               align-items: center; justify-content: center; font-size: 18px;}
 .brand .nm {font-size: 17px; font-weight: 800; color: var(--ink); line-height: 1.15; letter-spacing: -.3px;}
-.brand .nm small {display: block; font-size: 10px; letter-spacing: 2px; color: var(--jt); font-weight: 700;}
+.brand .nm small {display: block !important; font-size: 10px; letter-spacing: 2px; color: var(--jt); font-weight: 700;}
 .st-key-topnav [role="radiogroup"], .st-key-modepick [role="radiogroup"] {gap: 6px; flex-wrap: wrap;}
 .st-key-topnav [role="radiogroup"] {justify-content: flex-end;}
 .st-key-topnav label[data-baseweb="radio"], .st-key-modepick label[data-baseweb="radio"] {
@@ -2098,8 +2101,9 @@ def page_about():
 # ─────────────────────────────────────────────────────────────
 with st.container(key="topnav"):
     _a, _b = st.columns([1, 1.5], vertical_alignment="center")
-    _a.markdown('<a class="brand" href="./" target="_self" title="처음 화면으로"><div class="logo">🌴</div>'   # 로고를 누르면 홈
-                '<div class="nm"><small>JEJU SMART TRAVEL 2.0</small>제주 숨은 여행지 찾기</div></a>', unsafe_allow_html=True)
+    _a.markdown('<a class="brand" href="./" target="_self" title="처음 화면으로"><span class="logo">🌴</span>'   # 로고를 누르면 홈
+                '<span class="nm"><small>JEJU SMART TRAVEL 2.0</small><span>제주 숨은 여행지 찾기</span></span></a>',
+                unsafe_allow_html=True)    # 링크 안에는 span만(div를 넣으면 Streamlit이 링크를 풀어 모양이 깨짐)
     _b.radio("메뉴", MENU, key="menu", horizontal=True, label_visibility="collapsed")
 PAGES = {"홈": page_home, "관광지 추천": page_recommend, "서비스 소개 및 평가": page_about}
 PAGES[st.session_state["menu"]]()
