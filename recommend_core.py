@@ -893,7 +893,7 @@ def rc_recommend(D, proba, month=None, visit_date=None, visit_time=None, origin=
                  ops=None, open_unknown="안내", k=None,
                  depart_time=None, pet=None, budget_total=None, budget_max_person=None, reservation="안내",
                  kma_result=None, kma_max_age=None, wx_fetched_at=None, wx_max_age=None, min_stay=30, today=None,
-                 activity_only=None):
+                 activity_only=None, poi_situations=None):
     """출발지별 TOP-k와 단계별 후보 수·제외 사유, 전체 안내를 돌려준다.
     새 입력을 주지 않으면 37-5 결과와 같다(37-7 (4) 재현 검증).
     open_unknown: 방문 날짜·시각을 줬는데 운영 여부가 '미확인'인 곳 → '안내'(남기고 표시) 또는 '제외'.
@@ -904,6 +904,9 @@ def rc_recommend(D, proba, month=None, visit_date=None, visit_time=None, origin=
     reservation: 사전 예약이 필요한 곳 → '안내' 또는 '제외'.
     kma_result: rc_kma_get 결과(조회시각 포함). kma_max_age·wx_max_age(초)를 주면 오래된 조회 결과는 쓰지 않는다.
     today: '오늘' 날짜(기본 KST 오늘). 노트북에서 저장된 특보 원본을 조회한 날 기준으로 재현할 때만 쓴다.
+    poi_situations: {hubTatsCd: 그 관광지 좌표의 방문일 예보 상황 목록 또는 None}. 주면 날씨 규칙을 관광지마다 그곳 예보로 적용한다
+      (기상청 특보는 모든 관광지에 함께 적용). 값이 None이거나 없는 관광지는 situations(출발지 예보)를 쓴다.
+      주지 않으면(None) 37단원 검증과 같이 모든 관광지에 situations 하나를 적용한다.
     activity_only: 활동 목록을 주면 주 활동이나 보조 활동이 그중 하나인 관광지만 남긴다(활동 선택 추천의 '선택 활동만').
     proba 검사: 길이·NaN·음수·합계(1)를 확인해 이상하면 ValueError."""
     conf, c37 = D["conf35"], D["conf37"]
@@ -936,6 +939,13 @@ def rc_recommend(D, proba, month=None, visit_date=None, visit_time=None, origin=
                                                      visit_time if depart_time is None else depart_time,
                                                      rc_parse_date(today))
     conds = rc_conditions(c37, companions, intensity, intensity_required, extra, party_ages=party)
+    if poi_situations is not None and wx_max_age is not None:     # 예보가 오래됐으면 관광지별 예보도 쓰지 않는다
+        age = rc_age_s(wx_fetched_at)
+        if age is None or age > wx_max_age:
+            poi_situations = None
+    fc = [s for s in (situations or []) if s != RC_NONE]
+    kma_sits = [s for s in sits if s != RC_NONE and s not in fc]   # 기상청 특보에서 온 상황(모든 관광지 공통)
+    org_label = ", ".join(s for s in sits if s != RC_NONE) or ("맑음·특이 없음" if sits else "날씨 미확인")
 
     d = D["pairs"] if origin is None else D["pairs"][D["pairs"]["출발관광지"].eq(origin)]
     base_origins = d["출발관광지"].unique()
@@ -955,6 +965,7 @@ def rc_recommend(D, proba, month=None, visit_date=None, visit_time=None, origin=
         x = {"hubTatsCd": c, "운영제외사유": why, "운영안내": note, "보조활동_운영": sub}
         if p is None:
             x.update({"운영판정": "미확인", "운영판정사유": "상세 정보 없음", "날씨통과": False, "날씨제외사유": "속성 정보 없음",
+                      "적용날씨_관광지": org_label, "날씨근거": "출발지 예보",
                       "날씨우선": 0, "날씨안내": "", "날씨판단근거": "", "예상입장료": None, "요금상태": "계산 불가(요금 미확인)",
                       "요금내역": "", "무료입장": "미확인", "요금정보": {"상태": "계산 불가(요금 미확인)", "이용권": [], "안내": ""},
                       "반려제외사유": None, "반려확인": "", "해안구분": "미확인", "해안근거": "", "예약필요": False,
@@ -965,8 +976,13 @@ def rc_recommend(D, proba, month=None, visit_date=None, visit_time=None, origin=
             x["운영판정"], x["운영판정사유"], x["입장가능마감"] = rc_open_window(p, vd, minute)
         else:
             x["운영판정"], x["운영판정사유"], x["입장가능마감"] = "판단 안 함", "", None
-        wp, wwhy, wpri, wnote, wbasis = rc_wx_check(p, sits, c37["날씨"])
-        x.update({"날씨통과": wp, "날씨제외사유": wwhy, "날씨우선": wpri, "날씨안내": wnote, "날씨판단근거": wbasis})
+        sits_p, wlab, wsrc = sits, org_label, "출발지 예보"
+        if poi_situations is not None and poi_situations.get(c) is not None:
+            sits_p = list(dict.fromkeys([s for s in poi_situations[c] if s != RC_NONE] + kma_sits)) or [RC_NONE]
+            wlab, wsrc = ", ".join(s for s in sits_p if s != RC_NONE) or "맑음·특이 없음", "관광지 예보"
+        wp, wwhy, wpri, wnote, wbasis = rc_wx_check(p, sits_p, c37["날씨"])
+        x.update({"날씨통과": wp, "날씨제외사유": wwhy, "날씨우선": wpri, "날씨안내": wnote, "날씨판단근거": wbasis,
+                  "적용날씨_관광지": wlab, "날씨근거": wsrc, "_위험": [RC_SEVERE[s] for s in sits_p if s in RC_SEVERE and s not in sits]})
         x.update(rc_cp(p.to_dict(), conds))
         fd = rc_fee_detail(p, party)
         bwhy, tk = rc_budget_pick(fd, len(party), budget_total, budget_per_person, budget_max_person)
@@ -982,6 +998,11 @@ def rc_recommend(D, proba, month=None, visit_date=None, visit_time=None, origin=
         x["예약필요"] = bool(re.search(r"필수|필요|예약제", str(p.get("사전예약", ""))))
         rows.append(x)
     U = pd.DataFrame(rows).set_index("hubTatsCd")
+    risky = sorted({w for v in U.get("_위험", pd.Series(dtype=object)).dropna() for w in v})
+    if risky:
+        notices = notices + [f"일부 후보 관광지 위치에 {'·'.join(risky)} 수준 예보가 있습니다. 그 관광지는 실내 등 조건이 확인된 곳만 "
+                             "남겼으니 이동 전 현지 날씨를 확인하세요."]
+    U = U.drop(columns=["_위험"], errors="ignore")
     d = d.join(U, on="hubTatsCd", rsuffix="_poi")
     d["보조활동"] = d["보조활동_운영"]
     d["거리제외사유"] = None
@@ -1111,7 +1132,7 @@ def rc_recommend(D, proba, month=None, visit_date=None, visit_time=None, origin=
     if none_org:
         notices = notices + [f"추천할 수 있는 곳이 없는 출발지 {len(none_org)}곳: " + ", ".join(none_org[:5])
                              + (" 등" if len(none_org) > 5 else "") + " — 조건을 줄이거나 다른 날짜·출발지를 고르세요(사유는 단계표 참고)."]
-    info = {"데이터버전": D.get("version", "v1"), "날씨상태": wx_state, "적용날씨": sits, "안내": notices, "조건": conds, "방문월": month,
+    info = {"데이터버전": D.get("version", "v1"), "날씨상태": wx_state, "적용날씨": sits, "관광지별날씨": poi_situations is not None, "안내": notices, "조건": conds, "방문월": month,
             "특보": kinfo, "여행자제": kinfo["여행자제"], "추천없음": none_org,
             "시각기준": "도착 예정(출발 시각 + 자동차 이동 시간)" if dep is not None else
                     ("방문 예정 시각(이동 시간 미반영)" if minute is not None else "시각 미입력"),
@@ -1440,6 +1461,36 @@ def rc_wx_fetch(lat, lon, timeout=6, retries=1):
         if i < retries:
             time.sleep(0.4)
     return {"상태": "실패", "hourly": None, "조회시각": rc_now().isoformat(timespec="seconds"), "오류": err}
+
+
+def rc_wx_fetch_many(coords, timeout=8, retries=1):
+    """여러 좌표의 Open-Meteo 시간별 예보를 한 번의 요청으로 → 좌표 순서대로 rc_wx_fetch와 같은 형식의 목록.
+    coords: [(lat, lon), ...]. 실패하면 모두 '실패'."""
+    import requests, time
+    coords = [(round(float(a), 4), round(float(b), 4)) for a, b in coords]
+    if not coords:
+        return []
+    params = {"latitude": ",".join(str(a) for a, _ in coords), "longitude": ",".join(str(b) for _, b in coords),
+              "hourly": ",".join(RC_WX_HOURLY), "wind_speed_unit": "ms", "timezone": "Asia/Seoul", "forecast_days": RC_WX_MAX_DAYS}
+    err = ""
+    for i in range(retries + 1):
+        try:
+            r = requests.get("https://api.open-meteo.com/v1/forecast", params=params, timeout=timeout)
+            if r.status_code == 200:
+                js = r.json()
+                js = js if isinstance(js, list) else [js]
+                if len(js) == len(coords):
+                    now = rc_now().isoformat(timespec="seconds")
+                    return [{"상태": "성공", "hourly": j["hourly"], "조회시각": now, "오류": ""} for j in js]
+                err = f"응답 개수 {len(js)} ≠ 요청 {len(coords)}"
+            else:
+                err = f"HTTP {r.status_code}"
+        except Exception as e:
+            err = type(e).__name__
+        if i < retries:
+            time.sleep(0.4)
+    now = rc_now().isoformat(timespec="seconds")
+    return [{"상태": "실패", "hourly": None, "조회시각": now, "오류": err} for _ in coords]
 
 
 def rc_wx_for_visit(fetched, visit_date, today=None):
