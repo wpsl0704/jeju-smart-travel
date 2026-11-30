@@ -1,0 +1,1058 @@
+"""제주 숨은 여행지 찾기 2.0 (JEJU SMART TRAVEL 2.0) — Streamlit 앱
+
+- 기본 추천: 기존 app_test.py와 같은 방식(basic_core.py). 후보·기준이 달라 개인 맞춤 추천과 섞지 않는다.
+- 여행 취향 맞춤 추천: 27단원 랜덤포레스트(재학습 없음) 예측 확률 + 35·37단원 추천 규칙(recommend_core.py, v3 파일)
+- 활동 선택 추천: 사용자가 고른 활동을 선호 값으로 쓰는 새 기능(검증된 성능이 아님)
+추천 알고리즘은 recommend_core.py에만 있다. 이 파일은 입력·화면·API 캐시만 담당한다.
+API 인증키는 환경변수(.env) 또는 Streamlit Secrets에서만 읽는다.
+"""
+from pathlib import Path
+import datetime as dt
+import html
+import io
+import json
+import os
+import re
+import time
+
+import numpy as np
+import pandas as pd
+import streamlit as st
+
+import basic_core as bc
+import recommend_core as rc
+
+APP_DIR = Path(__file__).resolve().parent
+BASE_DIR = Path(os.environ.get("JEJU_DATA_DIR") or APP_DIR)   # 앱 파일 위치(기본: 이 파일과 같은 폴더)
+DATA_VERSION = "v3"                                           # 37-2 (7) 어르신·접근성 보완 파일
+
+try:                                                          # 로컬 개발: .env (GitHub에 올리지 않음)
+    from dotenv import load_dotenv
+    load_dotenv(APP_DIR / ".env")
+except ImportError:
+    pass
+
+st.set_page_config(page_title="제주 숨은 여행지 찾기 2.0", page_icon="🌴", layout="wide",
+                   initial_sidebar_state="collapsed")
+
+CORE_FILES = ["recommend_core.py", "27_활동선호예측_모델.joblib", "35_app_입력정의.json", "35_app_후보쌍.csv",
+              "35_app_출발지.csv", "35_app_설정.json", "35-3_app_경로좌표.csv",
+              "37_관광지_환경및편의시설_v3.csv", "37_관광지_분류기준_v3.json", "37_상황별_추천설정_v3.json",
+              "37-2_상세정보_구조화.csv"]
+ACT_ICON = {"자연경관": "🌿", "트레킹": "🥾", "박물관·테마공원": "🏛️", "해변활동": "🏖️", "식도락": "🍽️",
+            "레포츠": "🏄", "기타": "✨"}
+ACT_DESC = {"자연경관": "숲·오름·폭포 등 경치 감상", "트레킹": "올레길·숲길 걷기", "박물관·테마공원": "박물관·전시·테마파크",
+            "해변활동": "해수욕장·해변 산책", "식도락": "시장·먹거리", "레포츠": "골프·카트·체험 레저", "기타": "그 밖의 체험"}
+INTENSITY = {"제한 없음": "상관없음", "낮음 (가벼운 산책·관람)": "저강도", "보통 (일반적인 관광)": "저·중강도",
+             "높음 (등산·레포츠)": "상관없음"}
+LABEL = {"연령대": "연령대", "성별": "성별", "여행목적": "여행 목적", "선택요인": "여행지 선택 기준", "체류구간": "여행 기간",
+         "주교통": "교통수단", "인원구간": "여행 인원"}
+AMENITY_ATTR = [("화장실", "화장실"), ("주차", "주차"), ("장애인 화장실", "장애인화장실"), ("휴식 공간", "휴식공간"),
+                ("휠체어 접근", "휠체어"), ("유모차 이동", "유모차_이동"), ("평탄한 산책로", "평탄산책로"),
+                ("엘리베이터", "엘리베이터"), ("수유실", "수유실"), ("주차요금", "주차요금")]
+
+
+# ─────────────────────────────────────────────────────────────
+# 0. 공통 도우미
+# ─────────────────────────────────────────────────────────────
+def secret(name):
+    """환경변수 → Streamlit Secrets 순서. 값은 화면·로그에 쓰지 않는다."""
+    v = os.getenv(name, "").strip()
+    if v:
+        return v
+    try:
+        return str(st.secrets.get(name, "") or "").strip()
+    except Exception:                                         # secrets.toml이 없을 때
+        return ""
+
+
+def esc(v):
+    return html.escape("" if v is None or (isinstance(v, float) and np.isnan(v)) else str(v))
+
+
+def known(v):
+    s = "" if v is None or (isinstance(v, float) and np.isnan(v)) else str(v).strip()
+    return s if s and s not in ("미확인", "nan", "None") else ""
+
+
+def show(v, empty="미확인"):
+    return known(v) or empty
+
+
+def won(v):
+    return f"{int(round(v)):,}원"
+
+
+def url_of(v):
+    """관광공사 홈페이지 항목(HTML 링크가 섞여 있음) → 첫 http 주소 또는 ''"""
+    m = re.search(r"https?://[^\s\"'<>]+", str(v or ""))
+    return m.group(0) if m else ""
+
+
+def missing_files(names, base=BASE_DIR):
+    return [n for n in names if not ((APP_DIR / n).exists() if n.endswith(".py") else (base / n).exists())]
+
+
+def chart_bar(df, x, y, title_x, color=None, height=200, fmt=",.0f", sort=None):
+    spec = {"mark": {"type": "bar", "cornerRadiusEnd": 4},
+            "encoding": {"x": {"field": x, "type": "quantitative", "title": title_x},
+                         "y": {"field": y, "type": "nominal", "title": None, "sort": sort or "-x"},
+                         "color": {"value": color or "#0D9488"},
+                         "tooltip": [{"field": y, "type": "nominal"}, {"field": x, "type": "quantitative", "format": fmt}]},
+            "height": height}
+    if color == "by":
+        spec["encoding"]["color"] = {"field": "구분", "type": "nominal", "legend": {"orient": "bottom", "title": None},
+                                     "scale": {"range": ["#2563EB", "#0D9488", "#94A3B8"]}}
+    st.vega_lite_chart(df, spec, use_container_width=True)
+
+
+# ─────────────────────────────────────────────────────────────
+# 1. 데이터·모델 (앱 시작 시 한 번) — 노트북 캐시(37_cache·37_raw)는 읽지 않는다
+# ─────────────────────────────────────────────────────────────
+@st.cache_resource(show_spinner="추천 데이터를 불러오는 중...")
+def load_core():
+    t0 = time.perf_counter()
+    D = rc.rc_load(BASE_DIR, DATA_VERSION)
+    if D["version"] != DATA_VERSION:
+        raise RuntimeError(f"{DATA_VERSION} 파일을 읽지 못했습니다(읽은 버전 {D['version']})")
+    org = pd.read_csv(BASE_DIR / "35_app_출발지.csv", encoding="utf-8-sig", dtype={"hubTatsCd": str})
+    spec = json.load(open(BASE_DIR / "35_app_입력정의.json", encoding="utf-8"))
+    return {"D": D, "origins": org.set_index("출발관광지"), "spec": spec, "load_s": time.perf_counter() - t0}
+
+
+@st.cache_resource(show_spinner="선호 예측 모델을 불러오는 중...")
+def load_model():
+    t0 = time.perf_counter()
+    model, spec, classes = rc.rc_model_load(BASE_DIR)
+    return {"model": model, "spec": spec, "classes": classes, "load_s": time.perf_counter() - t0}
+
+
+@st.cache_resource(show_spinner=False)
+def load_routes_v2():
+    """35-3 경로 좌표 → {(출발관광지, hubTatsCd): {좌표, km, 분, 상태}}"""
+    r = pd.read_csv(BASE_DIR / "35-3_app_경로좌표.csv", encoding="utf-8-sig", dtype={"hubTatsCd": str})
+    out = {}
+    for row in r.itertuples(index=False):
+        try:
+            coords = json.loads(row.경로좌표) if isinstance(row.경로좌표, str) else []
+        except ValueError:
+            coords = []
+        out[(row.출발관광지, row.hubTatsCd)] = {"좌표": coords, "km": row.경로_km, "분": row.경로_분, "상태": row.API상태}
+    return out
+
+
+@st.cache_resource(show_spinner=False)
+def load_basic():
+    miss = missing_files(list(bc.FILES.values())[:3])
+    if miss:
+        return {"missing": miss}
+    return {"missing": [], "df": bc.load_candidates(BASE_DIR), "routes": bc.load_routes(BASE_DIR),
+            "loc": bc.load_locations(BASE_DIR), "obs": bc.load_observation(BASE_DIR)}
+
+
+# ─────────────────────────────────────────────────────────────
+# 2. API (추천 버튼을 누른 뒤에만 호출) — 짧은 보관 시간, 실패와 '없음'을 구분
+# ─────────────────────────────────────────────────────────────
+@st.cache_data(ttl=rc.RC_APP_TTL["특보"], show_spinner=False)
+def kma_cached():
+    """기상청 특보 현황(10분 보관). 인증키가 없으면 '조회 실패(인증키 없음)'."""
+    return rc.rc_kma_get(secret("TOUR_API_KEY"))
+
+
+@st.cache_data(ttl=rc.RC_APP_TTL["예보"], show_spinner=False)
+def forecast_cached(lat, lon):
+    """Open-Meteo 시간별 예보(30분 보관). 좌표는 소수 넷째 자리로 맞춰 같은 출발지는 한 번만 부른다."""
+    return rc.rc_wx_fetch(lat, lon)
+
+
+@st.cache_data(ttl=600, show_spinner=False)
+def current_weather_cached(lat, lon):
+    """기본 추천 화면의 현재 날씨(app_test.py와 같은 항목, 10분 보관)"""
+    import requests
+    try:
+        r = requests.get("https://api.open-meteo.com/v1/forecast",
+                         params={"latitude": lat, "longitude": lon, "timezone": "Asia/Seoul",
+                                 "current": "temperature_2m,precipitation,weather_code,wind_speed_10m"}, timeout=4)
+        r.raise_for_status()
+        return {**r.json()["current"], "조회시각": rc.rc_now().isoformat(timespec="seconds")}
+    except Exception:
+        return None
+
+
+@st.cache_data(ttl=300, show_spinner=False)
+def naver_cached(coord_list):
+    """네이버 Directions 현재 교통 이동시간(5분 보관, 동시 4건). 키가 없거나 실패하면 None."""
+    return bc.naver_many(list(coord_list), secret("NAVER_CLIENT_ID"), secret("NAVER_CLIENT_SECRET"))
+
+
+# ─────────────────────────────────────────────────────────────
+# 3. 디자인
+# ─────────────────────────────────────────────────────────────
+st.markdown("""
+<style>
+.block-container {max-width: 1120px; padding-top: 1.6rem; padding-bottom: 3rem;}
+.hero {background: linear-gradient(120deg, #087F8C, #12A89D); border-radius: 20px; padding: 30px 32px;
+       color: #FFFFFF; margin-bottom: 18px;}
+.hero .label {font-size: 13px; font-weight: 700; letter-spacing: 2px; opacity: .92;}
+.hero .title {font-size: clamp(26px, 5vw, 40px); font-weight: 800; margin: 10px 0 6px 0; color: #FFFFFF;}
+.hero .desc {font-size: 16px; opacity: .96; line-height: 1.6;}
+.sec {font-size: 21px; font-weight: 800; margin: 22px 0 10px 0;}
+.card {background: #FFFFFF; color: #173D3B; border: 1px solid #C5EAE4; border-radius: 16px;
+       overflow: hidden; margin: 6px 0 4px 0; display: flex; gap: 0;}
+.card .photo {flex: 0 0 34%; min-height: 190px; background: linear-gradient(135deg, #CFF1EC, #9ADBD2);
+              display: flex; align-items: center; justify-content: center; font-size: 54px;}
+.card .photo img {width: 100%; height: 100%; object-fit: cover; display: block;}
+.card .body {padding: 16px 18px; flex: 1;}
+.card .rank {display: inline-block; background: #087F8C; color: #FFFFFF; border-radius: 999px;
+             padding: 2px 11px; font-size: 13px; font-weight: 700;}
+.card .name {font-size: 22px; font-weight: 800; margin: 6px 0 4px 0; color: #12312F;}
+.chip {display: inline-block; background: #E6F6F3; color: #0B5F57; border-radius: 8px; padding: 2px 8px;
+       margin: 2px 4px 2px 0; font-size: 13px;}
+.chip.warn {background: #FFF4E5; color: #8A4B00;}
+.chip.gray {background: #EEF2F4; color: #3D4F55;}
+.facts {display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px 14px; margin: 8px 0;
+        font-size: 14.5px; color: #173D3B;}
+.facts b {color: #0B5F57;}
+.why {font-size: 14.5px; color: #24504B; margin-top: 6px; line-height: 1.55;}
+.why li {margin-bottom: 2px;}
+.note {font-size: 13px; color: #527D78;}
+.mcard {background: #F0FAF8; color: #173D3B; border: 1px solid #C5EAE4; border-radius: 16px;
+        padding: 18px; height: 100%;}
+.mcard h4 {margin: 0 0 6px 0; color: #0B5F57;}
+.result-card {background: #F0FAF8; border: 1px solid #C5EAE4; border-radius: 16px; padding: 22px;
+              margin: 12px 0 18px 0; color: #173D3B;}
+.result-card .rl {font-size: 14px; color: #477A74; font-weight: 600;}
+.result-card .rn {font-size: clamp(22px, 4vw, 32px); font-weight: 800; margin: 6px 0; color: #12312F;}
+@media (max-width: 680px) {
+  .card {flex-direction: column;}
+  .card .photo {flex-basis: auto; min-height: 160px; max-height: 210px;}
+  .facts {grid-template-columns: 1fr;}
+  .hero {padding: 22px;}
+}
+</style>
+""", unsafe_allow_html=True)
+
+
+def hero(title, desc, label="JEJU SMART TRAVEL 2.0"):
+    st.markdown(f'<div class="hero"><div class="label">{esc(label)}</div><div class="title">{esc(title)}</div>'
+                f'<div class="desc">{desc}</div></div>', unsafe_allow_html=True)
+
+
+def sec(t):
+    st.markdown(f'<div class="sec">{esc(t)}</div>', unsafe_allow_html=True)
+
+
+# ─────────────────────────────────────────────────────────────
+# 4. 메뉴
+# ─────────────────────────────────────────────────────────────
+MENU = ["홈", "관광지 추천", "추천 방식 비교", "데이터 분석", "서비스 소개 및 평가"]
+MODES = ["기본 추천", "여행 취향 맞춤 추천", "활동 선택 추천"]
+st.session_state.setdefault("menu", "홈")
+st.session_state.setdefault("rec_mode", MODES[1])
+
+
+def go(menu, mode=None):
+    st.session_state["menu"] = menu
+    if mode:
+        st.session_state["rec_mode"] = mode
+
+
+# ─────────────────────────────────────────────────────────────
+# 5. 공통 여행 조건 입력 (st.form 안에서 호출 — 버튼을 누를 때만 반영)
+# ─────────────────────────────────────────────────────────────
+def parse_ages(text):
+    """'40, 8, 5' → [40, 8, 5]. 숫자가 아니거나 0~120 밖이면 ValueError."""
+    t = (text or "").strip()
+    if not t:
+        return []
+    out = []
+    for x in re.split(r"[,\s/]+", t):
+        if not x:
+            continue
+        if not re.fullmatch(r"\d{1,3}", x) or not 0 <= int(x) <= 120:
+            raise ValueError(f"나이는 0~120 사이의 숫자로 입력하세요: '{x}'")
+        out.append(int(x))
+    return out
+
+
+def common_inputs(p, D, origins):
+    """여행 상황 필터 입력(모델 입력이 아님). p: 위젯 key 앞글자"""
+    c37 = D["conf37"]
+    today = rc.rc_today()
+    c = {}
+    st.markdown("**📅 방문 일정**")
+    a, b = st.columns(2)
+    names = sorted(origins.index)
+    c["origin"] = a.selectbox("출발 관광지(가려던 곳)", names,
+                              index=names.index("함덕해수욕장") if "함덕해수욕장" in names else 0, key=p + "origin")
+    c["date"] = b.date_input("방문 예정 날짜", value=today, min_value=today, max_value=today + dt.timedelta(days=365),
+                             key=p + "date")
+    a, b = st.columns(2)
+    c["time_mode"] = a.radio("시각 기준", ["입력 안 함", "출발 예정 시각", "방문 예정 시각"], horizontal=True, key=p + "tmode",
+                             help="출발 시각을 넣으면 출발지별 자동차 이동 시간을 더해 도착 예정 시각으로 운영 여부를 판단합니다.")
+    c["time"] = b.time_input("시각", value=dt.time(10, 0), step=600, key=p + "time")
+    a, b = st.columns(2)
+    c["max_km"] = a.selectbox("최대 자동차 이동거리", ["제한 없음(분석한 후보 반경 안)", "5km 이내", "10km 이내"], key=p + "km",
+                              help="분석에서 정한 후보(출발지 반경 10~15km)를 넘어서 새 관광지를 추가하지 않습니다.")
+    with b:
+        c["open_only"] = st.checkbox("운영 중으로 확인된 곳만 추천", value=False, key=p + "open",
+                                     help="방문 날짜·시각에 운영 여부를 확인하지 못한 곳도 뺍니다.")
+        c["unverified_out"] = st.checkbox("운영 상태를 확인하지 못한 시설 제외(권장)", value=True, key=p + "unv")
+        c["resv_out"] = st.checkbox("사전 예약이 필요한 시설 제외", value=False, key=p + "resv")
+
+    st.markdown("**🌦️ 날씨**")
+    a, b = st.columns(2)
+    c["wx_mode"] = a.radio("날씨 반영 방식", ["방문일 예보 자동 반영", "날씨 직접 선택", "반영 안 함"], key=p + "wxm",
+                           help="예보는 오늘부터 16일 이내만 조회합니다. 범위 밖이면 '날씨 미확인'으로 두고 맑음으로 가정하지 않습니다.")
+    c["wx_preset"] = b.selectbox("직접 선택할 날씨(가정)", list(rc.RC_WX_PRESETS), key=p + "wxp")
+    c["kma"] = b.checkbox("기상청 기상특보 반영", value=True, key=p + "kma")
+
+    st.markdown("**👨‍👩‍👧 동반자와 활동 강도**")
+    a, b = st.columns(2)
+    c["companions"] = a.multiselect("함께하는 분(복수 선택)", rc.RC_COMPANIONS, key=p + "comp",
+                                    help="어르신을 골라도 활동적인 곳을 무조건 빼지 않습니다. 원하는 활동 강도를 함께 골라 주세요.")
+    c["user_age"] = b.text_input("본인 나이(선택)", key=p + "uage", placeholder="예: 42")
+    c["comp_ages"] = a.text_input("동반자 나이(선택, 쉼표로 구분)", key=p + "cages", placeholder="예: 40, 8, 5",
+                                  help="입장료 계산과 이용 연령 확인에만 씁니다. 저장하지 않습니다.")
+    c["intensity"] = b.radio("희망 활동 강도", list(INTENSITY), key=p + "int")
+    c["int_req"] = b.checkbox("활동 강도를 필수 조건으로 적용", value=False, key=p + "intreq",
+                              help="필수로 하면 활동 강도가 확인되지 않은 곳도 뺍니다(후보가 크게 줄 수 있음).")
+
+    st.markdown("**♿ 편의시설**")
+    opts = list(rc.rc_extra_options(c37))
+    opts = [o for o in opts if o != "무료 입장"]               # 무료 입장은 예산 설정에서 고른다
+    a, b = st.columns(2)
+    c["amen"] = a.multiselect("원하는 편의시설", opts, key=p + "amen")
+    c["amen_kind"] = b.radio("편의시설 적용", ["우선 추천", "반드시 확인된 곳만"], horizontal=True, key=p + "amk",
+                             help="'반드시'를 고르면 정보가 미확인인 곳은 충족하지 않은 것으로 보고 뺍니다.")
+
+    st.markdown("**💳 입장료 예산**")
+    a, b = st.columns(2)
+    c["budget"] = a.radio("예산 설정", ["제한 없음", "무료 관광지만", "일행 전체 입장료", "1인 평균 입장료", "개인별 최대 입장료"],
+                          key=p + "bud")
+    c["budget_won"] = b.number_input("예산 금액(원)", min_value=0, max_value=1_000_000, value=30000, step=1000, key=p + "bwon")
+    b.caption("예산을 쓰려면 본인 나이와 동반자 나이를 모두 입력해야 실제 일행 기준으로 계산합니다.")
+
+    with st.expander("🐾 반려동물 정보 (함께하는 분에 '반려동물'을 고른 경우에만 사용)"):
+        a, b = st.columns(2)
+        c["pet_kind"] = a.selectbox("종류", ["미입력", "개", "고양이", "기타"], key=p + "pk")
+        c["pet_kg"] = b.number_input("몸무게(kg, 0이면 미입력)", min_value=0.0, max_value=100.0, value=0.0, step=0.5, key=p + "pkg")
+        c["pet_size"] = a.selectbox("크기", ["미입력", "소형", "중형", "대형"], key=p + "psz")
+        c["pet_cage"] = b.selectbox("이동장(케이지) 준비", ["미입력", "준비함", "준비 안 함"], key=p + "pcg")
+        c["pet_fierce"] = a.selectbox("맹견 해당 여부", ["미입력", "해당 안 함", "해당"], key=p + "pfi")
+    return c
+
+
+def build_condition(c, D, origins, party_band=None, model_age=None):
+    """화면 입력 → rc_recommend 인자 + 날씨·특보 조회. 입력 오류는 ValueError(한국어)."""
+    errs = []
+    try:
+        cages = parse_ages(c["comp_ages"])
+    except ValueError as e:
+        errs.append(str(e)); cages = []
+    ua_txt = (c["user_age"] or "").strip()
+    ua = None
+    if ua_txt:
+        if re.fullmatch(r"\d{1,3}", ua_txt) and 0 <= int(ua_txt) <= 120:
+            ua = int(ua_txt)
+        else:
+            errs.append(f"본인 나이는 0~120 사이의 숫자로 입력하세요: '{ua_txt}'")
+    if c["budget"] in ("일행 전체 입장료", "1인 평균 입장료", "개인별 최대 입장료") and ua is None:
+        errs.append("예산을 쓰려면 본인 나이를 입력하세요(나이를 모르면 요금을 계산할 수 없어 모든 유료 시설이 빠집니다).")
+    n_people = 1 + len(cages)
+    if party_band and (cages or ua is not None):
+        msg = rc.rc_party_check(party_band, n_people)
+        if msg and cages:
+            errs.append(msg + " — 여행 인원 또는 동반자 나이를 맞춰 주세요.")
+    if errs:
+        raise ValueError(" / ".join(errs))
+    timings = {}
+    kw = dict(origin=c["origin"], visit_date=c["date"], companions=list(c["companions"]),
+              intensity=INTENSITY[c["intensity"]], intensity_required=bool(c["int_req"]) and INTENSITY[c["intensity"]] != "상관없음",
+              user_age=ua if ua is not None else model_age, companion_ages=cages if (cages or ua is not None) else None,
+              max_km={"5km 이내": 5, "10km 이내": 10}.get(c["max_km"]),
+              open_unknown="제외" if c["open_only"] else "안내", reservation="제외" if c["resv_out"] else "안내",
+              ops={"unverified": "제외" if c["unverified_out"] else "안내", "unknown": "제외"})
+    if c["time_mode"] == "출발 예정 시각":
+        kw["depart_time"] = c["time"]
+    elif c["time_mode"] == "방문 예정 시각":
+        kw["visit_time"] = c["time"]
+    kind = "필수" if c["amen_kind"] == "반드시 확인된 곳만" else "선호"
+    kw["extra"] = {a: kind for a in c["amen"]} or None
+    won_ = float(c["budget_won"])
+    kw["free_only"] = c["budget"] == "무료 관광지만"
+    kw["budget_total"] = won_ if c["budget"] == "일행 전체 입장료" else None
+    kw["budget_per_person"] = won_ if c["budget"] == "1인 평균 입장료" else None
+    kw["budget_max_person"] = won_ if c["budget"] == "개인별 최대 입장료" else None
+    if "반려동물" in kw["companions"]:
+        pet = {"종류": None if c["pet_kind"] == "미입력" else c["pet_kind"],
+               "무게kg": float(c["pet_kg"]) if c["pet_kg"] and c["pet_kg"] > 0 else None,
+               "크기": None if c["pet_size"] == "미입력" else c["pet_size"],
+               "이동장": {"준비함": True, "준비 안 함": False}.get(c["pet_cage"]),
+               "맹견": {"해당": True, "해당 안 함": False}.get(c["pet_fierce"])}
+        kw["pet"] = pet
+    # 날씨: 예보 자동(출발지 좌표) / 직접 선택(가정) / 반영 안 함(미확인)
+    wxv = {"상태": "반영 안 함", "요약": None, "상황": None}
+    if c["wx_mode"] == "방문일 예보 자동 반영":
+        o = origins.loc[c["origin"]]
+        t0 = time.perf_counter()
+        in_range = rc.rc_today() <= c["date"] < rc.rc_today() + dt.timedelta(days=rc.RC_WX_MAX_DAYS)
+        fetched = forecast_cached(round(float(o["mapY"]), 4), round(float(o["mapX"]), 4)) if in_range else None
+        timings["날씨 예보 조회"] = time.perf_counter() - t0
+        wxv = rc.rc_wx_for_visit(fetched, c["date"])
+        kw["situations"] = wxv["상황"]
+        kw["wx_source"] = "Open-Meteo 예보(출발지 좌표)"
+        if wxv["상황"] is not None:
+            kw["wx_fetched_at"], kw["wx_max_age"] = fetched["조회시각"], rc.RC_APP_TTL["예보"]
+    elif c["wx_mode"] == "날씨 직접 선택":
+        kw["situations"] = rc.rc_wx_classify(rc.RC_WX_PRESETS[c["wx_preset"]])
+        kw["wx_source"] = f"직접 선택(가정: {c['wx_preset']})"
+        wxv = {"상태": "직접 선택(가정)", "요약": None, "상황": kw["situations"]}
+    else:
+        kw["situations"] = None
+    if c["kma"]:
+        t0 = time.perf_counter()
+        kw["kma_result"] = kma_cached()
+        kw["kma_max_age"] = rc.RC_APP_TTL["특보"]
+        timings["기상특보 조회"] = time.perf_counter() - t0
+    return kw, wxv, timings, n_people
+
+
+# ─────────────────────────────────────────────────────────────
+# 6. 추천 결과 화면 (여행 취향 맞춤·활동 선택 공통)
+# ─────────────────────────────────────────────────────────────
+def reasons(row, poi, info, kind, sel_acts, proba, classes):
+    """실제 점수와 '확인된' 조건만으로 쓴 추천 이유"""
+    out = [f"출발지에서 자동차로 {row['자동차거리_km']:.1f}km(분석 기준 약 {row['자동차시간_분']:.0f}분)"]
+    if pd.notna(row.get("출발_수요")) and row.get("출발_수요", 0) > 0 and pd.notna(row.get("월평균_도착수")):
+        ratio = row["월평균_도착수"] / row["출발_수요"]
+        if ratio < 1:
+            out.append(f"관광객 도착 수가 출발지의 {ratio:.2f}배(월평균 기준)로 상대적으로 적음")
+    acts = [a for a in [row.get("주활동"), row.get("보조활동")] if isinstance(a, str)]
+    if kind == "ml" and proba is not None:
+        pr = dict(zip(classes, proba))
+        best = max(acts, key=lambda a: pr.get(a, 0)) if acts else None
+        if best and pr.get(best, 0) >= sorted(pr.values())[-3]:
+            out.append(f"예상 선호 확률이 높은 '{best}' 유형(예측 확률 {pr[best]:.0%})")
+    if kind == "act":
+        hit = [a for a in acts if a in sel_acts]
+        if hit:
+            out.append(f"직접 고른 활동 '{'·'.join(hit)}'에 해당")
+    if row.get("날씨우선") == 1 and info["적용날씨"] and info["적용날씨"] != [rc.RC_NONE]:
+        io = known(poi.get("실내외"))
+        out.append(f"{'·'.join(info['적용날씨'])} 상황에서 우선 추천 대상" + (f"({io})" if io else ""))
+    met = []
+    for cnd in info["조건"]:
+        if cnd["종류"] in ("선호", "필수"):
+            v = poi.get(cnd["속성"])
+            if known(v) and v in cnd["허용"]:
+                met.append(f"{cnd['속성'].replace('_', ' ')} {v}")
+    if met:
+        out.append("확인된 조건: " + ", ".join(dict.fromkeys(met)))
+    if row.get("운영판정") == "운영":
+        out.append("방문 날짜에 휴무가 아님(확인)" if info["시각기준"] == "시각 미입력" else "방문 날짜·시각에 운영 중으로 확인")
+    if row.get("무료입장") == "무료":
+        out.append("무료 입장(확인)")
+    return out
+
+
+def fee_text(row):
+    if row.get("무료입장") == "무료":
+        return "무료(확인)"
+    if pd.notna(row.get("예상입장료")) and row.get("예상입장료") is not None:
+        return f"일행 {won(row['예상입장료'])} · {row['요금상태']}"
+    st_ = str(row.get("요금상태") or "")
+    adult = row.get("요금_성인")
+    if pd.notna(adult) and adult:
+        return f"성인 {won(adult)} · {st_}"
+    return st_ or "미확인"
+
+
+def hours_text(row, timed=True):
+    raw = known(row.get("운영시간_원문"))
+    judge = row.get("운영판정")
+    j = "" if judge in (None, "판단 안 함") else f" ({judge})"
+    if judge == "운영" and not timed:                       # 시각을 넣지 않으면 휴무일만 판단한다
+        j = " (방문일 휴무 아님)"
+    return (raw[:60] + ("…" if len(raw) > 60 else "") if raw else "미확인") + j
+
+
+def last_entry(row):
+    try:
+        rules = json.loads(row.get("운영시간_규칙") or "[]")
+    except ValueError:
+        rules = []
+    v = sorted({r["입장마감"] for r in rules if r.get("입장마감")})
+    return ", ".join(v) if v else "미확인"
+
+
+def card_html(row, poi, why, live=None, timed=True):
+    img = known(row.get("사진URL")) or known(row.get("사진URL_작은"))
+    img = re.sub(r"^http://", "https://", img)                # https 페이지에서 이미지가 막히지 않도록
+    icon = ACT_ICON.get(row.get("주활동"), "🌴")
+    photo = f'<img src="{esc(img)}" alt="{esc(row["hubTatsNm"])} 사진" loading="lazy">' if img else icon
+    acts = " · ".join(a for a in [row.get("주활동"), row.get("보조활동")] if isinstance(a, str))
+    io = show(poi.get("실내외"))
+    t = f"약 {row['자동차시간_분']:.0f}분(분석 기준)"
+    if live is not None:
+        t += f" · 현재 교통 약 {live:.0f}분"
+    chips = f'<span class="chip">{esc(icon)} {esc(acts)}</span><span class="chip {"gray" if io == "미확인" else ""}">실내외 {esc(io)}</span>'
+    if row.get("운영판정") == "미확인":
+        chips += '<span class="chip warn">운영 여부 방문 전 확인</span>'
+    li = "".join(f"<li>{esc(w)}</li>" for w in why)
+    return (f'<div class="card"><div class="photo">{photo}</div><div class="body">'
+            f'<span class="rank">추천 {int(row["추천순위"])}</span>'
+            f'<div class="name">{esc(row["hubTatsNm"])}</div>{chips}'
+            f'<div class="facts"><div><b>거리</b> {row["자동차거리_km"]:.1f}km</div><div><b>이동</b> {esc(t)}</div>'
+            f'<div><b>입장료</b> {esc(fee_text(row))}</div><div><b>운영시간</b> {esc(hours_text(row, timed))}</div>'
+            + (f'<div><b>도착 예정</b> {esc(row["도착예정"])}</div>' if isinstance(row.get("도착예정"), str) else "")
+            + '</div>'
+            f'<div class="why"><b>추천 이유</b><ul>{li}</ul></div></div></div>')
+
+
+def detail_table(row, poi, live=None):
+    fee_rows = [(f"{k} 입장료", won(row[f"요금_{k}"]) if pd.notna(row.get(f"요금_{k}")) else "미확인")
+                for k in ["성인", "청소년", "어린이", "유아", "경로"]]
+    items = [("소개", show(row.get("소개"))), ("휴무일", show(row.get("휴무_원문"))), ("입장 마감", last_entry(row)),
+             ("운영 판정", f"{row.get('운영판정')} {row.get('운영판정사유') or ''}".strip()),
+             ("도착 예정", show(row.get("도착예정"), "출발 시각 미입력")),
+             ("현재 교통", f"약 {live:.0f}분(네이버, 순위에는 반영하지 않음)" if live is not None else "조회 안 함 또는 조회 실패"),
+             ("예상 총 입장료", fee_text(row) + (f" — {row['요금내역']}" if known(row.get("요금내역")) else "")),
+             ("표시한 이용권", show(row.get("요금이용권"), "-")),
+             *fee_rows, ("할인·무료 조건", show(row.get("할인_안내")) if known(row.get("할인_안내")) else show(row.get("요금안내"))),
+             ("입장료 원문", show(row.get("입장료_원문"))), ("권장 관람시간", show(row.get("소요시간_비짓제주"))),
+             ("사전 예약", show(row.get("사전예약"))),
+             *[(lab, show(poi.get(attr))) for lab, attr in AMENITY_ATTR],
+             ("동반자 조건 확인 필요", show(row.get("확인필요"), "-")),
+             ("반려동물 이용 조건", show(row.get("반려동물_조건"), "-")),
+             ("반려동물 주의", show(row.get("반려동물_주의"), "-")),
+             ("전화번호", show(row.get("전화번호"))), ("주소", show(row.get("주소"))),
+             ("공식 홈페이지", url_of(row.get("홈페이지")) or "미확인"),
+             ("사진 이용 조건", show(row.get("사진이용조건"), "-")),
+             ("정보 출처", " / ".join(x for x in [known(row.get("출처_관광공사")) and "한국관광공사 TourAPI",
+                                               known(row.get("출처_비짓제주")) and "비짓제주",
+                                               known(row.get("출처_반려동물")) and "관광공사 반려동물 동반여행"] if x) or "미확인"),
+             ("정보 확인 날짜", show(row.get("상세_확인날짜")))]
+    return pd.DataFrame(items, columns=["항목", "내용"])
+
+
+def draw_map(origin_name, origins, top, chosen_code, routes):
+    import folium
+    from streamlit_folium import st_folium
+    o = origins.loc[origin_name]
+    pts = [(float(o["mapY"]), float(o["mapX"]))] + list(zip(top["mapY"].astype(float), top["mapX"].astype(float)))
+    m = folium.Map(location=pts[0], zoom_start=12, tiles="OpenStreetMap", control_scale=True)
+    folium.Marker(pts[0], tooltip=f"출발: {origin_name}", icon=folium.Icon(color="red", icon="info-sign")).add_to(m)
+    route_ok = False
+    for _, r in top.iterrows():
+        on = r["hubTatsCd"] == chosen_code
+        folium.Marker((float(r["mapY"]), float(r["mapX"])), tooltip=f"{int(r['추천순위'])}위 {r['hubTatsNm']}",
+                      icon=folium.Icon(color="green" if on else "lightgray", icon="ok-sign" if on else "flag")).add_to(m)
+        if on:
+            rt = routes.get((origin_name, r["hubTatsCd"]))
+            if rt and rt["상태"] == "성공" and len(rt["좌표"]) >= 2:
+                line = [(y, x) for x, y in rt["좌표"]]
+                folium.PolyLine(line, color="#2563EB", weight=6, opacity=.9, tooltip="분석 시점의 자동차 경로").add_to(m)
+                pts += line
+                route_ok = True
+    m.fit_bounds([[min(p[0] for p in pts), min(p[1] for p in pts)], [max(p[0] for p in pts), max(p[1] for p in pts)]])
+    st_folium(m, height=430, use_container_width=True, returned_objects=[], key=f"map_{origin_name}_{chosen_code}")
+    return route_ok
+
+
+def render_personal(res, kind):
+    """여행 취향 맞춤(kind='ml')·활동 선택(kind='act') 결과"""
+    core = load_core()
+    D, origins = core["D"], core["origins"]
+    top, stt, info = res["top"], res["st"], res["info"]
+    P = D["poi"]
+    # 1) 안전·날씨 안내 먼저
+    notes = list(info["안내"])
+    if info["여행자제"]:
+        st.error(notes[0])
+        notes = notes[1:]
+    k = info["특보"]
+    kst = k["상태"] if k["상태"] != "조회 안 함" else "반영 안 함"
+    wx_line = (f"**날씨** {info['날씨상태']}"
+               + (f" — {', '.join(info['적용날씨'])}" if info["적용날씨"] else "")
+               + f" · 예보: {res['wx']['상태']} · **기상특보** {kst}"
+               + (f"(조회 {k['조회시각'][11:16]})" if k.get("조회시각") and not kst.startswith("반영") else ""))
+    st.markdown(wx_line)
+    for n in notes:
+        (st.warning if re.search(r"확인하지 못|조회 실패|오래|자제|주의|특보", n) else st.info)(n)
+    if res.get("party_note"):
+        st.caption(res["party_note"])
+    # 2) 선호 그래프
+    classes = load_core()["D"]["conf35"]["classes"]
+    if kind == "ml":
+        sec("🧭 관광 활동별 예상 선호 확률")
+        pdf = pd.DataFrame({"활동": classes, "확률(%)": np.round(res["proba"] * 100, 1)})
+        chart_bar(pdf, "확률(%)", "활동", "예상 선호 확률(%)", height=230, fmt=".1f")
+        st.caption("머신러닝(랜덤포레스트) 예측값입니다. 2025년 응답자 기준 1순위 정확도 38.1%, 상위 3개 적중 75.1%로, "
+                   "확률이 높다고 꼭 그 활동을 좋아한다는 뜻은 아닙니다. 추천에는 최고 확률을 100으로 바꾼 상대 점수를 씁니다.")
+    else:
+        st.caption("선호 점수: 직접 고른 활동 100점, 고르지 않은 활동 0점(보조 활동은 절반 반영). 머신러닝 예측이 아니며, "
+                   "분석에서 성능을 검증한 방식이 아닙니다.")
+    # 3) TOP3 카드
+    sec(f"✨ {res['origin']}에서 가까운 추천 TOP{len(top)}")
+    row0 = stt.iloc[0] if len(stt) else None
+    if top.empty:
+        st.error("조건에 맞는 추천 관광지가 없습니다.")
+        if row0 is not None:
+            st.write("후보가 줄어든 과정: " + str(row0["사유"]))
+        st.info("날씨를 '반영 안 함'으로 바꾸거나, 필수 조건(편의시설·활동 강도·예산·선택 활동만)을 줄이거나, 다른 날짜·출발지를 골라 보세요.")
+        return
+    if len(top) < 3 and row0 is not None:
+        st.warning(f"조건을 만족하는 곳이 {len(top)}곳뿐입니다. {row0['사유']}")
+    if kind == "act":
+        miss = [r["hubTatsNm"] for _, r in top.iterrows()
+                if not ({r.get("주활동"), r.get("보조활동")} & set(res["acts"]))]
+        if miss:
+            st.info(f"고른 활동에 맞는 후보가 부족해 다른 활동 관광지도 넣었습니다: {', '.join(miss)}. "
+                    "'선택한 활동만 추천'을 켜면 고른 활동만 보여 줍니다.")
+    live = res.get("live") or {}
+    for _, r in top.iterrows():
+        poi = P.loc[r["hubTatsCd"]] if r["hubTatsCd"] in P.index else pd.Series(dtype=object)
+        why = reasons(r, poi, info, kind, res.get("acts", []), res.get("proba"), classes)
+        st.markdown(card_html(r, poi, why, live.get(r["hubTatsCd"]), info["시각기준"] != "시각 미입력"), unsafe_allow_html=True)
+        with st.expander(f"{r['hubTatsNm']} 상세 정보 · 점수 구성"):
+            a, b, c3 = st.columns(3)
+            w = D["conf35"]["weights"]
+            a.metric("거리 점수", f"{r['거리점수']:.0f}", help=f"× {w['distance']}")
+            b.metric("관광수요 여유 점수", f"{r['수요여유점수']:.0f}", help=f"× {w['demand']}, 방문 월 기준")
+            c3.metric("개인 선호 점수", f"{r['선호점수']:.0f}", help=f"× {w['preference']}")
+            st.caption(f"추천점수 {r['추천점수']:.1f} = 거리 {r['거리점수']:.0f}×{w['distance']} + 수요여유 "
+                       f"{r['수요여유점수']:.0f}×{w['demand']} + 선호 {r['선호점수']:.0f}×{w['preference']}. "
+                       "같은 출발지 후보끼리 비교하는 상대 점수이며 관광지의 품질 점수가 아닙니다.")
+            if known(r.get("안내문구")):
+                st.info(str(r["안내문구"]))
+            st.dataframe(detail_table(r, poi, live.get(r["hubTatsCd"])), hide_index=True, use_container_width=True)
+    # 4) 현재 교통(요청할 때만)
+    if st.button("🚗 TOP3 현재 교통 이동시간 확인(네이버, 순위는 그대로)", key=f"live_{kind}"):
+        if not (secret("NAVER_CLIENT_ID") and secret("NAVER_CLIENT_SECRET")):
+            st.warning("네이버 API 인증정보가 설정되지 않아 현재 교통을 조회하지 않았습니다. 분석 기준 이동시간을 보여 줍니다.")
+        else:
+            o = origins.loc[res["origin"]]
+            jobs = tuple((float(o["mapX"]), float(o["mapY"]), float(x), float(y)) for x, y in zip(top["mapX"], top["mapY"]))
+            t0 = time.perf_counter()
+            mins = naver_cached(jobs)
+            res["timings"]["현재 교통 조회(TOP3)"] = time.perf_counter() - t0
+            res["live"] = {c_: m for c_, m in zip(top["hubTatsCd"], mins) if m is not None}
+            if not res["live"]:
+                st.warning("현재 교통 조회에 실패했습니다. 분석 기준 이동시간을 보여 줍니다.")
+            st.rerun()
+    # 5) 지도
+    sec("🗺️ 지도와 자동차 경로")
+    names = dict(zip(top["hubTatsNm"], top["hubTatsCd"]))
+    pick = st.radio("경로를 볼 추천지", list(names), horizontal=True, key=f"mapsel_{kind}")
+    try:
+        ok = draw_map(res["origin"], origins, top, names[pick], load_routes_v2())
+        rt = load_routes_v2().get((res["origin"], names[pick]))
+        st.caption("🔴 출발 관광지 | 🟢 선택한 추천지 | ⚪ 다른 추천지 | 🔵 분석 시점(35-3)의 실제 자동차 경로"
+                   + (f" — {rt['km']:.1f}km, 약 {rt['분']:.0f}분" if ok and rt else ""))
+        if not ok:
+            st.caption("이 추천지는 저장된 자동차 경로가 없어 위치만 표시했습니다(직선 경로를 그리지 않음).")
+    except ImportError:
+        st.info("지도 라이브러리(folium, streamlit-folium)가 설치되지 않아 지도를 표시하지 않았습니다.")
+    # 6) 관광수요 비교
+    sec("📊 관광수요 비교")
+    org_cnt = float(top["출발_수요"].iloc[0])
+    dem = pd.DataFrame({"관광지": [res["origin"]] + top["hubTatsNm"].tolist(),
+                        "월평균 도착 수": [org_cnt] + top["월평균_도착수"].astype(float).tolist(),
+                        "구분": ["출발지"] + ["추천지"] * len(top)})
+    chart_bar(dem, "월평균 도착 수", "관광지", "월평균 관광객 도착 수(티맵 도착 기준)", color="by", height=60 + 34 * len(dem),
+              sort=dem["관광지"].tolist())
+    cols = st.columns(len(top))
+    for col, (_, r) in zip(cols, top.iterrows()):
+        col.metric(r["hubTatsNm"], f"{r['월평균_도착수'] / org_cnt:.2f}배", f"{r['월평균_도착수'] - org_cnt:,.0f}건",
+                   delta_color="inverse", help="출발지 대비 월평균 도착 수 비율과 차이")
+    with st.expander("월별 관광수요 여유 점수(추천지)"):
+        mm = pd.DataFrame([{"월": f"{m}월", "관광지": r["hubTatsNm"], "수요여유점수": r.get(f"수요여유_{m}월")}
+                           for _, r in top.iterrows() for m in range(1, 13)])
+        mm = mm.dropna()
+        if mm.empty:
+            st.caption("월별 자료가 없습니다.")
+        else:
+            st.vega_lite_chart(mm, {"mark": {"type": "line", "point": True},
+                                    "encoding": {"x": {"field": "월", "type": "ordinal", "sort": [f"{m}월" for m in range(1, 13)]},
+                                                 "y": {"field": "수요여유점수", "type": "quantitative", "title": "수요여유점수(높을수록 덜 붐빔)"},
+                                                 "color": {"field": "관광지", "type": "nominal", "legend": {"orient": "bottom"}}},
+                               "height": 240}, use_container_width=True)
+            st.caption("앱 파일에는 월별 도착 수가 아니라 출발지 대비로 계산한 월별 '수요여유점수'만 있어 점수로 보여 줍니다. "
+                       "도착 수는 내비게이션 도착 기록이며 실시간 혼잡도나 실제 방문객 수가 아닙니다.")
+    # 7) 처리 시간
+    with st.expander("⏱️ 처리 시간과 입력 정보"):
+        t = pd.DataFrame([(k_, f"{v:.3f}초") for k_, v in res["timings"].items()], columns=["단계", "시간"])
+        st.dataframe(t, hide_index=True, use_container_width=True)
+        st.caption(f"데이터 버전 {info['데이터버전']} · 시각 기준: {info['시각기준']} · 방문 월 {info['방문월']}월")
+
+
+def run_personal(kind, c, model_inp=None, acts=None, acts_only=False):
+    core, timings = load_core(), {}
+    D, origins = core["D"], core["origins"]
+    t_all = time.perf_counter()
+    party_band = model_inp.get("인원구간") if model_inp else None
+    kw, wxv, tm, n_people = build_condition(c, D, origins, party_band, model_inp.get("연령대") if model_inp else None)
+    timings.update(tm)
+    if kind == "ml":
+        M = load_model()
+        mi = dict(model_inp)
+        mi["방문월"] = c["date"].month
+        if kw.get("companion_ages") is not None:
+            mi["미성년자동반"] = any(a < 19 for a in kw["companion_ages"])
+        t0 = time.perf_counter()
+        proba = rc.rc_predict(M["model"], M["spec"], mi)
+        timings["모델 예측"] = time.perf_counter() - t0
+    else:
+        proba = rc.rc_activity_proba(D["conf35"]["classes"], acts)
+        if acts_only:
+            kw["activity_only"] = acts
+    t0 = time.perf_counter()
+    top, stt, info = rc.rc_recommend(D, proba, **kw)
+    timings["추천 계산"] = time.perf_counter() - t0
+    timings["전체(조회 포함)"] = time.perf_counter() - t_all
+    note = ""
+    if kw.get("companion_ages") is None and kw.get("user_age") is not None and party_band not in (None, "1명"):
+        note = "동반자 나이를 넣지 않아 입장료는 일행 기준으로 계산하지 않았습니다."
+    return {"top": top, "st": stt, "info": info, "proba": proba, "origin": c["origin"], "wx": wxv, "timings": timings,
+            "acts": acts or [], "party_note": note, "live": {}}
+
+
+# ─────────────────────────────────────────────────────────────
+# 7. 페이지
+# ─────────────────────────────────────────────────────────────
+def page_home():
+    hero("🌴 제주 숨은 여행지 찾기",
+         "가려던 관광지가 붐빈다면? 가깝고 덜 붐비는 제주 여행지를 찾아 드립니다.<br>"
+         "여행 스타일·동반자·날씨·운영시간·입장료까지 함께 확인하세요.")
+    cols = st.columns(3)
+    cards = [("기본 추천", "🚗", "가깝고 관광수요가 상대적으로 적은 대체 여행지를 추천합니다."),
+             ("여행 취향 맞춤 추천", "🧭", "나의 여행 스타일과 동반자, 날씨 등 여행 상황에 맞는 관광지를 추천합니다."),
+             ("활동 선택 추천", "🎯", "자연경관, 박물관 관람, 해변 활동 등 원하는 관광 활동을 직접 골라 추천받습니다.")]
+    for col, (name, ic, desc) in zip(cols, cards):
+        with col:
+            st.markdown(f'<div class="mcard"><h4>{ic} {esc(name)}</h4>{esc(desc)}</div>', unsafe_allow_html=True)
+            st.button(f"{name} 시작", key=f"home_{name}", on_click=go, args=("관광지 추천", name), use_container_width=True)
+    sec("이렇게 이용하세요")
+    st.markdown("1. **관광지 추천**에서 추천 방식을 고릅니다.\n"
+                "2. 출발 관광지(원래 가려던 곳)와 방문 날짜, 함께하는 분, 날씨 반영 방식을 고릅니다.\n"
+                "3. **추천 받기**를 누르면 TOP3 카드, 지도, 관광수요 비교가 나옵니다. 카드의 **상세 정보**에서 운영시간·입장료·편의시설을 확인하세요.")
+    st.caption("추천 결과는 데이터에 기반한 후보입니다. 운영 여부·혼잡도·안전은 방문 전 공식 안내를 확인하세요.")
+
+
+def page_basic():
+    st.markdown("가깝고 관광수요가 상대적으로 적은 대체 여행지를 추천합니다. 기존 공모전 서비스(app_test.py)와 같은 방식입니다.")
+    B = load_basic()
+    if B["missing"]:
+        st.error("기본 추천에 필요한 파일이 없습니다: " + ", ".join(B["missing"]))
+        return
+    df = B["df"]
+    options = sorted(df["출발관광지"].dropna().unique().tolist())
+    with st.form("basic_form"):
+        selected = st.selectbox("방문하려는 관광지를 선택하세요", options,
+                                index=options.index("함덕해수욕장") if "함덕해수욕장" in options else 0)
+        weight_choice = st.radio("추천 기준을 선택하세요", list(bc.WEIGHT_OPTIONS), horizontal=True)
+        go_btn = st.form_submit_button("추천 받기", type="primary", use_container_width=True)
+    if go_btn:
+        t0 = time.perf_counter()
+        cands, excluded = bc.candidates_for(df, selected, B["obs"])
+        res = {"selected": selected, "w": bc.WEIGHT_OPTIONS[weight_choice], "excluded": excluded, "timings": {}}
+        if not cands.empty:
+            jobs = bc.traffic_jobs(cands, selected, B["loc"])
+            t1 = time.perf_counter()
+            mins = naver_cached(tuple(jobs.values())) if jobs else []
+            res["timings"]["현재 교통 조회"] = time.perf_counter() - t1
+            res["live"] = dict(zip(jobs.keys(), mins))
+            res["cands"], res["used_live"] = bc.score(cands, res["live"], res["w"])
+        else:
+            res["cands"] = cands
+        res["timings"]["전체"] = time.perf_counter() - t0
+        st.session_state["basic_res"] = res
+    res = st.session_state.get("basic_res")
+    if not res:
+        return
+    cands, selected = res["cands"], res["selected"]
+    if cands.empty:
+        st.warning("선택한 관광지에는 현재 추천할 수 있는 대체 관광지가 없습니다. 후보 관광지의 최근 운영 기록이 확인되지 않았습니다.")
+        return
+    st.caption("📊 추천 순위: " + ("실시간 교통 반영 이동시간과 관광 수요 여유 점수를 결합했습니다." if res["used_live"] else
+                                "실시간 교통 비교가 어려워 기존 분석 거리 점수와 관광 수요 여유 점수를 결합했습니다."))
+    result = cands.iloc[0]
+    destination = str(result["목적지명_정리"])
+    loc = B["loc"].set_index("hubTatsNm")
+    for nm, label in [(selected, "📍"), (destination, "🌤️")]:
+        if nm in loc.index:
+            w = current_weather_cached(float(loc.loc[nm, "mapY"]), float(loc.loc[nm, "mapX"]))
+            if w:
+                st.info(f"{label} {nm} 주변 현재 날씨 | 기온 {w['temperature_2m']}°C | 강수량 {w['precipitation']}mm | "
+                        f"풍속 {w['wind_speed_10m']}km/h (조회 {w['조회시각'][11:16]})")
+                outdoor = str(result.get("카테고리 3단계")) in bc.OUTDOOR_TYPES or "트래킹" in destination
+                if nm == destination and outdoor and w["precipitation"] > 0:
+                    st.warning("🌧️ 추천 관광지 주변에 강수가 표시됩니다. 야외 관광지이므로 방문 전 현지 날씨와 운영·출입 상황을 확인해 주세요.")
+                if nm == destination and outdoor and w["wind_speed_10m"] >= 36:
+                    st.warning("💨 추천 관광지 주변 풍속이 36km/h 이상입니다. 야외 활동 시 강풍에 주의하고, 방문 전 기상특보와 출입 상황을 확인해 주세요.")
+            else:
+                st.caption(f"{nm} 주변 날씨 정보를 불러올 수 없습니다.")
+    st.caption("🌦️ 날씨 데이터: Open-Meteo API(관광지 좌표 기준, 현장 실측값 아님) · 교통 최대 5분, 날씨 최대 10분 이전 조회 결과를 재사용할 수 있습니다.")
+    sec("🏅 가중치별 추천 TOP3")
+    for rank, (_, c) in enumerate(cands.head(3).iterrows(), start=1):
+        lt = c["실시간이동시간_분"]
+        tt = f"약 {float(lt):.0f}분 (현재 교통 반영)" if pd.notna(lt) else f"약 {c['자동차시간_분']:.0f}분 (분석 기준)"
+        st.write(f"**{rank}위. {c['목적지명_정리']}** ｜자동차 {c['자동차거리_km']:.1f}km ｜{tt}")
+    st.caption(f"현재 출발지의 추천 후보는 총 {len(cands)}개입니다. 후보가 3개 미만이면 있는 후보만 표시합니다.")
+    if res["excluded"]:
+        st.caption(f"최근 {bc.RECENT_MONTHS}개월 도착 기록이 없어 제외: {', '.join(res['excluded'])}")
+    lt = result["실시간이동시간_분"]
+    duration, src = (float(lt), "현재 교통 반영") if pd.notna(lt) else (float(result["자동차시간_분"]), "분석 기준")
+    st.markdown(f'<div class="result-card"><div class="rl">데이터 기반 대체 관광지 추천</div><div class="rn">🌿 {esc(destination)}</div>'
+                f'<div class="note">{esc(selected)}에서 자동차로 이동할 수 있는 추천 후보지입니다.</div></div>', unsafe_allow_html=True)
+    a, b = st.columns(2)
+    a.metric("🚗 자동차 이동거리", f"{float(result['자동차거리_km']):.2f} km")
+    b.metric("⏱️ 예상 이동시간", f"{duration:.1f}분")
+    st.caption(f"🚗 이동거리는 분석 시점의 도로 경로 데이터 기준입니다. ⏱️ 예상 이동시간은 {src}입니다.")
+    sec("📊 관광수요 비교")
+    oc, dc = int(result["출발관광지_도착수"]), int(result["관광객 도착 수"])
+    chart_bar(pd.DataFrame({"관광지": [selected, destination], "관광객 도착 수": [oc, dc], "구분": ["출발지", "추천지"]}),
+              "관광객 도착 수", "관광지", "관광객 도착 수", color="by", height=150, sort=[selected, destination])
+    a, b = st.columns(2)
+    a.metric(f"기존 관광지 · {selected}", f"{oc:,}")
+    b.metric(f"추천 관광지 · {destination}", f"{dc:,}", f"출발지의 {dc / oc:.2f}배" if oc else None, delta_color="off")
+    st.caption("※ 도착 수는 분석에 사용한 관광지별 관측값입니다. 실시간 혼잡도나 관광지 수용능력을 의미하지 않습니다.")
+    sec("🗺️ 실제 자동차 이동 경로")
+    route = bc.route_for(B["routes"], selected, destination)
+    try:
+        import folium
+        from streamlit_folium import st_folium
+        if route:
+            co = route["geometry"]["coordinates"]
+            m = folium.Map(location=[co[0][1], co[0][0]], zoom_start=13, tiles="OpenStreetMap", control_scale=True)
+            folium.GeoJson(route, style_function=lambda x: {"color": "#2563EB", "weight": 6, "opacity": .9}).add_to(m)
+            folium.Marker([co[0][1], co[0][0]], tooltip=f"출발: {selected}", icon=folium.Icon(color="red", icon="info-sign")).add_to(m)
+            folium.Marker([co[-1][1], co[-1][0]], tooltip=f"추천: {destination}", icon=folium.Icon(color="green", icon="ok-sign")).add_to(m)
+            m.fit_bounds([[min(p[1] for p in co), min(p[0] for p in co)], [max(p[1] for p in co), max(p[0] for p in co)]])
+            st_folium(m, height=430, use_container_width=True, returned_objects=[], key="basic_map")
+            st.caption("🔴 출발 관광지 | 🟢 추천 관광지 | 🔵 분석 시점의 실제 자동차 도로 경로")
+        elif destination in loc.index:
+            d_ = loc.loc[destination]
+            m = folium.Map(location=[float(d_["mapY"]), float(d_["mapX"])], zoom_start=13, tiles="OpenStreetMap")
+            folium.Marker([float(d_["mapY"]), float(d_["mapX"])], tooltip=destination, icon=folium.Icon(color="green")).add_to(m)
+            if selected in loc.index:
+                s_ = loc.loc[selected]
+                folium.Marker([float(s_["mapY"]), float(s_["mapX"])], tooltip=f"출발: {selected}", icon=folium.Icon(color="red")).add_to(m)
+                m.fit_bounds([[float(s_["mapY"]), float(s_["mapX"])], [float(d_["mapY"]), float(d_["mapX"])]])
+            st_folium(m, height=430, use_container_width=True, returned_objects=[], key="basic_map2")
+            st.caption("🟢 추천 관광지 위치입니다. 해당 목적지의 실제 자동차 도로 경로는 아직 제공되지 않습니다.")
+        else:
+            st.warning("추천 관광지의 위치 좌표를 찾지 못했습니다.")
+    except ImportError:
+        st.info("지도 라이브러리가 설치되지 않아 지도를 표시하지 않았습니다.")
+    with st.expander("분석 기준 및 이용 시 유의사항"):
+        st.write("• 자동차 이동거리 10km 이내 후보를 우선 검토하고, 필요한 경우 최대 15km까지 확장했습니다.")
+        st.write("• 추천 결과는 데이터 기반 1차 후보지이며, 실제 관광객 분산 효과를 검증한 결과는 아닙니다.")
+        st.write(f"• 분석 기간 마지막 {bc.RECENT_MONTHS}개월 동안 도착 기록이 없는 관광지는 추천 후보에서 제외했습니다.")
+        st.write("• 이 방식은 출발지와 같은 세부 유형만 추천하며, 여행 취향 맞춤 추천과 후보·분석 기준이 다릅니다.")
+        st.write(f"• 처리 시간: " + ", ".join(f"{k} {v:.2f}초" for k, v in res["timings"].items()))
+
+
+def page_personal(kind):
+    core, M = load_core(), None
+    D, origins, spec = core["D"], core["origins"], core["spec"]
+    uv = spec["ui_values"]
+    key = "ml_res" if kind == "ml" else "act_res"
+    if kind == "ml":
+        st.markdown("나의 여행 스타일과 동반자, 날씨 등 여행 상황에 맞는 관광지를 추천합니다. "
+                    "여행 스타일로 관광 활동별 선호를 머신러닝으로 예측해 추천 점수의 절반(50%)에 반영합니다.")
+    else:
+        st.markdown("자연경관, 박물관 관람, 해변 활동 등 원하는 관광 활동을 직접 선택하여 추천받습니다.")
+    with st.form(f"{kind}_form"):
+        model_inp, acts, acts_only = None, None, False
+        if kind == "ml":
+            st.markdown("**🧭 나의 여행 스타일** (머신러닝 예측에 쓰는 입력)")
+            a, b = st.columns(2)
+            model_inp = {
+                "연령대": a.selectbox(LABEL["연령대"], uv["연령대"], index=uv["연령대"].index("30대"), key="m_age"),
+                "성별": b.selectbox(LABEL["성별"], uv["성별"], key="m_sex"),
+                "여행목적": a.selectbox(LABEL["여행목적"], uv["여행목적"], index=uv["여행목적"].index("휴가·순수여행"), key="m_purp"),
+                "선택요인": b.selectbox(LABEL["선택요인"], uv["선택요인"], index=uv["선택요인"].index("자연경관"), key="m_why"),
+                "체류구간": a.selectbox(LABEL["체류구간"], uv["체류구간"], index=uv["체류구간"].index("3일"), key="m_stay"),
+                "주교통": b.selectbox(LABEL["주교통"], uv["주교통"], index=uv["주교통"].index("렌터카"), key="m_trans"),
+                "인원구간": a.selectbox(LABEL["인원구간"], uv["인원구간"], index=uv["인원구간"].index("2명"), key="m_n"),
+                "동반": b.multiselect("동반 유형(복수 선택)", list(spec["bin_cols"].values()), default=["친구·연인"], key="m_with"),
+            }
+            st.caption("방문 월과 계절은 아래 방문 예정 날짜에서 자동으로 정합니다. 실제 나이·동반자 나이는 모델에 넣지 않고 입장료·이용 연령 확인에만 씁니다.")
+        else:
+            st.markdown("**🎯 원하는 관광 활동**")
+            classes = D["conf35"]["classes"]
+            acts = st.multiselect("활동(복수 선택)", classes, default=["자연경관"], key="a_acts",
+                                  format_func=lambda a: f"{ACT_ICON[a]} {a} — {ACT_DESC.get(a, '')}")
+            acts_only = st.checkbox("선택한 활동만 추천(부족하면 3곳보다 적게 나옴)", value=False, key="a_only")
+        st.divider()
+        c = common_inputs("m_" if kind == "ml" else "a_", D, origins)
+        sub = st.form_submit_button("추천 받기", type="primary", use_container_width=True)
+    if sub:
+        try:
+            if kind == "ml" and "반려동물" in c["companions"] and "반려동물" not in model_inp["동반"]:
+                st.info("함께하는 분에 반려동물을 골랐습니다. 동반 유형에도 '반려동물'을 넣으면 예측에 반영됩니다(지금은 넣지 않고 계산).")
+            if kind == "act" and not acts:
+                raise ValueError("활동을 1개 이상 고르세요.")
+            with st.spinner("추천을 계산하는 중..."):
+                st.session_state[key] = run_personal(kind, c, model_inp, acts, acts_only)
+        except ValueError as e:
+            st.session_state.pop(key, None)
+            st.error(str(e).replace("입력 오류: ", "입력을 확인해 주세요: ").replace("입력 모순: ", "입력을 확인해 주세요: "))
+    if st.session_state.get(key):
+        render_personal(st.session_state[key], kind)
+
+
+def page_recommend():
+    hero("관광지 추천", "추천 방식을 고르고 여행 조건을 입력한 뒤 <b>추천 받기</b>를 누르세요.")
+    mode = st.radio("추천 방식", MODES, key="rec_mode", horizontal=True)
+    miss = missing_files(CORE_FILES)
+    if mode == "기본 추천":
+        page_basic()
+        return
+    if miss:
+        st.error("개인 맞춤 추천에 필요한 파일이 없습니다: " + ", ".join(miss))
+        return
+    page_personal("ml" if mode == "여행 취향 맞춤 추천" else "act")
+
+
+def load_summary():
+    p = APP_DIR / "app_v2_분석요약.json"
+    return json.load(open(p, encoding="utf-8")) if p.exists() else None
+
+
+def page_compare():
+    hero("추천 방식 비교", "분석 노트북(35-4)에서 같은 조건으로 검증한 결과입니다. 앱에서 새로 계산한 값이 아닙니다.")
+    S = load_summary()
+    if not S:
+        st.error("app_v2_분석요약.json이 없습니다.")
+        return
+    cmp = pd.DataFrame(S["추천방식비교"]["표"])
+    st.markdown(S["추천방식비교"]["조건"])
+    show_cols = ["방식", "추천 가능률(%)", "TOP3 완비율(%)", "적중률_전체조합(%)", "1곳 이상 적중_전체조합(%)", "평균 거리(km)", "평균 수요 비율"]
+    st.dataframe(cmp[show_cols], hide_index=True, use_container_width=True)
+    chart_bar(cmp[cmp["비교"].eq(True)], "적중률_전체조합(%)", "방식", "활동 유형 적중률(전체 조합, %)", height=260, fmt=".2f",
+              sort=cmp[cmp["비교"].eq(True)]["방식"].tolist())
+    for n in S["추천방식비교"]["해석"]:
+        st.markdown(f"- {n}")
+    sec("앱의 세 가지 추천 방식")
+    st.dataframe(pd.DataFrame(S["앱방식"]), hide_index=True, use_container_width=True)
+    st.info(S["추천방식비교"]["실시간비교불가"])
+
+
+def page_analysis():
+    hero("데이터 분석", "노트북 01\\~37단원 중 서비스와 관련된 핵심 결과만 모았습니다.")
+    S = load_summary()
+    core_ok = not missing_files(CORE_FILES)
+    tabs = st.tabs(["관광수요", "활동 선호와 머신러닝", "추천 성능", "상황별 추천", "정보 확보율·속도", "한계"])
+    with tabs[0]:
+        if core_ok:
+            org = load_core()["origins"].reset_index()
+            chart_bar(org.rename(columns={"월평균_도착수": "월평균 도착 수"}), "월평균 도착 수", "출발관광지",
+                      "월평균 관광객 도착 수(티맵 도착 기준)", height=560)
+            pairs = load_core()["D"]["pairs"]
+            r = (pairs["월평균_도착수"] / pairs["출발_수요"]).describe()
+            st.caption(f"고수요 출발지 25곳과 후보 {len(pairs)}쌍. 후보의 월평균 도착 수는 출발지의 중앙값 {r['50%']:.2f}배"
+                       f"(사분위 {r['25%']:.2f}\\~{r['75%']:.2f}배)입니다. 도착 수는 내비게이션 도착 기록으로 실제 방문객 수가 아닙니다.")
+        if S:
+            for n in S["관광수요"]:
+                st.markdown(f"- {n}")
+    with tabs[1]:
+        if S:
+            st.markdown("**관광객 특성별 만족 활동(26단원)**")
+            for n in S["활동선호"]:
+                st.markdown(f"- {n}")
+            st.markdown("**활동 선호 예측 모델 비교(2024 학습 → 2025 평가, 27·31단원)**")
+            st.dataframe(pd.DataFrame(S["모델성능"]), hide_index=True, use_container_width=True)
+            st.caption(S["모델성능주의"])
+        ex = BASE_DIR / "35-5_검증_사례.csv"
+        if ex.exists():
+            e = pd.read_csv(ex, encoding="utf-8-sig")
+            cls = [c.replace("기대확률_", "") for c in e.columns if c.startswith("기대확률_")]
+            long = e.melt(id_vars=["유형"], value_vars=[f"기대확률_{c}" for c in cls], var_name="활동", value_name="확률")
+            long["활동"] = long["활동"].str.replace("기대확률_", "")
+            st.markdown("**사용자 유형 6개의 예측 확률(35-5 검증 사례)**")
+            st.vega_lite_chart(long, {"mark": "rect", "encoding": {
+                "x": {"field": "활동", "type": "nominal", "sort": cls, "title": None},
+                "y": {"field": "유형", "type": "nominal", "title": None},
+                "color": {"field": "확률", "type": "quantitative", "scale": {"scheme": "tealblues"}, "legend": {"format": ".0%"}},
+                "tooltip": [{"field": "유형"}, {"field": "활동"}, {"field": "확률", "format": ".1%"}]}, "height": 240},
+                use_container_width=True)
+    with tabs[2]:
+        if S:
+            st.markdown("머신러닝 **활동 예측 정확도**(위 탭)와 **관광지 추천 적중률**(여기)은 다른 지표입니다. "
+                        "추천 적중률은 TOP3 관광지의 활동 유형이 응답자의 실제 만족 활동과 같은 비율입니다.")
+            cmp = pd.DataFrame(S["추천방식비교"]["표"])
+            st.dataframe(cmp[["방식", "적중률_전체조합(%)", "평균 거리(km)", "추천 가능률(%)"]], hide_index=True, use_container_width=True)
+            for n in S["추천성능"]:
+                st.markdown(f"- {n}")
+    with tabs[3]:
+        if S:
+            st.markdown(S["상황별"]["설명"])
+            st.dataframe(pd.DataFrame(S["상황별"]["표"]), hide_index=True, use_container_width=True)
+            for n in S["상황별"]["주의"]:
+                st.markdown(f"- {n}")
+    with tabs[4]:
+        if S:
+            st.dataframe(pd.DataFrame(S["정보확보율"]), hide_index=True, use_container_width=True)
+            st.markdown("**처리 속도(노트북 37-7 측정, API 호출 없음)**")
+            st.dataframe(pd.DataFrame(S["속도"]), hide_index=True, use_container_width=True)
+            st.caption("측정 시점과 조건이 달라 참고값입니다. 앱 실행 시간은 추천 결과의 '처리 시간'에서 확인할 수 있습니다.")
+    with tabs[5]:
+        if S:
+            for n in S["한계"]:
+                st.markdown(f"- {n}")
+
+
+def page_about():
+    hero("서비스 소개 및 평가", "개발 배경, 이용 방법, 활용 데이터, 추천 방식, 한계, 개인정보 처리 방식을 안내합니다.")
+    S = load_summary() or {}
+    t1, t2, t3, t4 = st.tabs(["서비스 소개", "데이터·API", "개인정보", "평가"])
+    with t1:
+        for h, body in S.get("소개", []):
+            st.markdown(f"**{h}**")
+            st.markdown(body)
+    with t2:
+        st.dataframe(pd.DataFrame(S.get("데이터API", [])), hide_index=True, use_container_width=True)
+        st.markdown("**API 상태(이 서버의 설정 여부만 표시, 키 값은 표시하지 않음)**")
+        st.dataframe(pd.DataFrame([
+            ("네이버 Directions", "설정됨" if secret("NAVER_CLIENT_ID") and secret("NAVER_CLIENT_SECRET") else "설정 안 됨 → 분석 기준 시간 사용"),
+            ("공공데이터포털(기상청 특보)", "설정됨" if secret("TOUR_API_KEY") else "설정 안 됨 → 특보 '조회 실패(인증키 없음)'"),
+            ("Open-Meteo", "인증키 필요 없음")], columns=["API", "상태"]), hide_index=True, use_container_width=True)
+        miss = missing_files(CORE_FILES)
+        st.markdown("**앱 필요 파일**")
+        st.dataframe(pd.DataFrame([(f, "있음" if f not in miss else "없음") for f in CORE_FILES], columns=["파일", "상태"]),
+                     hide_index=True, use_container_width=True)
+        if not miss:
+            st.caption(f"데이터 버전 {load_core()['D']['version']} · 37단원 상세 정보 확인 날짜는 추천 카드의 상세 정보에 표시합니다.")
+    with t3:
+        for n in S.get("개인정보", []):
+            st.markdown(f"- {n}")
+    with t4:
+        st.warning("현재 이 앱에는 평가 응답을 저장하는 기능이 없습니다. 아래 응답은 서버에 저장되지 않으며, "
+                   "원하시면 파일로 내려받아 직접 제출할 수 있습니다.")
+        with st.form("eval"):
+            a = st.radio("추천 결과에 얼마나 만족하셨나요?", ["매우 불만족", "불만족", "보통", "만족", "매우 만족"], index=2, horizontal=True)
+            b = st.radio("추천받은 관광지에 방문할 의향이 있나요?", ["전혀 없음", "없음", "보통", "있음", "매우 있음"], index=2, horizontal=True)
+            m = st.multiselect("사용한 추천 방식", MODES)
+            txt = st.text_area("개선 의견(개인정보는 적지 마세요)", max_chars=500)
+            ok = st.form_submit_button("응답 정리하기")
+        if ok:
+            buf = io.StringIO()
+            pd.DataFrame([{"응답시각": rc.rc_now().isoformat(timespec="minutes"), "만족도": a, "방문의향": b,
+                           "사용방식": ", ".join(m), "의견": txt}]).to_csv(buf, index=False)
+            st.success("응답을 정리했습니다. 저장되지 않았으니 필요하면 내려받으세요.")
+            st.download_button("응답 CSV 내려받기", buf.getvalue().encode("utf-8-sig"), "제주추천_평가응답.csv", "text/csv")
+
+
+# ─────────────────────────────────────────────────────────────
+# 8. 실행
+# ─────────────────────────────────────────────────────────────
+st.radio("메뉴", MENU, key="menu", horizontal=True, label_visibility="collapsed")
+PAGES = {"홈": page_home, "관광지 추천": page_recommend, "추천 방식 비교": page_compare, "데이터 분석": page_analysis,
+         "서비스 소개 및 평가": page_about}
+PAGES[st.session_state["menu"]]()
+st.divider()
+st.caption("2026 제주 관광 데이터 활용사례 공모전 | 제주 숨은 여행지 찾기 2.0 · JEJU SMART TRAVEL 2.0 | "
+           "추천은 데이터 기반 후보이며 운영·안전 정보는 방문 전 공식 안내를 확인하세요.")
