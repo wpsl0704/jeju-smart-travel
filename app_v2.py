@@ -560,6 +560,34 @@ def draw_map(origin_name, origins, top, chosen_code, routes):
     return route_ok
 
 
+def show_weather(res, info):
+    """날씨 판단 + 방문일 예보 수치 + (오늘 방문이면) 출발지 현재 날씨"""
+    k = info["특보"]
+    kst = k["상태"] if k["상태"] != "조회 안 함" else "반영 안 함"
+    when = f"(조회 {k['조회시각'][11:16]})" if k.get("조회시각") and kst != "반영 안 함" else ""
+    sits = [s for s in info["적용날씨"] if s != rc.RC_NONE]
+    judge = "날씨 미확인" if info["날씨상태"] == rc.RC_WX_UNKNOWN else (", ".join(sits) if sits else "맑음·특이 없음")
+    st.markdown(f"**날씨 판단** {judge} · **기상특보** {kst}{when}")
+    o = load_core()["origins"].loc[res["origin"]]
+    if info["입력"]["방문날짜"] == str(rc.rc_today()):
+        w = current_weather_cached(round(float(o["mapY"]), 4), round(float(o["mapX"]), 4))
+        if w:
+            st.info(f"📍 {res['origin']} 주변 현재 날씨 | 기온 {w['temperature_2m']}°C | 강수량 {w['precipitation']}mm | "
+                    f"풍속 {w['wind_speed_10m']}km/h (조회 {w['조회시각'][11:16]})")
+        else:
+            st.caption("현재 날씨 정보를 불러오지 못했습니다.")
+    sm = res["wx"].get("요약")
+    if sm:
+        a, b, c, d = st.columns(4)
+        a.metric("최고 체감온도", f"{sm['체감최고_C'][0]:.0f}°C")
+        b.metric("최대 시간당 강수", f"{sm['최대시간강수_mm']:.1f}mm")
+        c.metric("최대 풍속", f"{sm['최대풍속_ms']:.1f}m/s")
+        d.metric("최대 순간풍속", f"{sm['최대순간풍속_ms']:.1f}m/s")
+        t = res["wx"].get("조회시각", "")
+        st.caption(f"방문일 9~18시 예보(Open-Meteo, {res['origin']} 좌표 기준, 관측값 아님)" + (f" · 조회 {t[11:16]}" if t else ""))
+    elif res["wx"]["상태"] not in ("반영 안 함", "직접 선택(가정)"):
+        st.caption(f"예보: {res['wx']['상태']}")
+
 def render_personal(res, kind):
     """여행 취향 맞춤(kind='ml')·활동 선택(kind='act') 결과"""
     core = load_core()
