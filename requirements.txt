@@ -1,10 +1,10 @@
 streamlit
 pandas
-numpy
 folium
 streamlit-folium
 requests
 python-dotenv
+numpy
 scikit-learn==1.6.1
 joblib
 holidays
