@@ -1,0 +1,8 @@
+.env
+.streamlit/secrets.toml
+37_cache/
+37_raw/
+*.sqlite
+*.ipynb
+.ipynb_checkpoints/
+__pycache__/
