@@ -390,6 +390,38 @@ button[data-testid^="stBaseButton-pills"] {border-radius: 999px; padding: 6px 15
 .fb .fbh {margin-bottom: 2px;} .fb .star {color: #F59E0B; margin-left: 6px; letter-spacing: 1px;}
 .fb .d {opacity: .6; font-size: 12.5px; margin-left: 8px;}
 .foot {font-size: 12px; color: #94A3B8; text-align: center; line-height: 1.7; margin-top: 8px;}
+/* 단계별 질문 카드 */
+.st-key-wizcard {background: #fff; border-radius: 28px; padding: 24px 18px 20px 18px; margin: 4px 0 14px 0;
+                 box-shadow: 0 1px 2px rgba(15,23,42,.04), 0 12px 32px rgba(15,23,42,.06);}
+@media (min-width: 768px) {.st-key-wizcard {padding: 34px 38px 28px 38px;}}
+.segbar {display: flex; align-items: center; gap: 14px; margin-bottom: 26px;}
+.segbar .segs {flex: 1; display: flex; gap: 6px;}
+.segbar .segs i {flex: 1; height: 6px; border-radius: 999px; background: #E7ECEC;}
+.segbar .segs i.on {background: var(--jt);}
+.segbar span {font-size: 15px; color: #475569; font-weight: 600; white-space: nowrap;}
+.wq {font-size: clamp(26px, 6.2vw, 34px); font-weight: 800; letter-spacing: -.8px; color: #111827; line-height: 1.28;}
+.wd {font-size: 14.5px; color: var(--sub); margin: 8px 0 20px 0; line-height: 1.6;}
+.wsub {font-size: 16px; font-weight: 800; color: var(--ink); margin: 16px 0 8px 0;}
+.wsub small {font-size: 12.5px; font-weight: 600; color: var(--sub); margin-left: 4px;}
+.wline {border-top: 1px solid #EEF2F2; margin: 22px 0 14px 0;}
+.wopt {font-size: 14px; font-weight: 700; color: var(--sub); margin-bottom: 8px;}
+[class*="st-key-bg2_"] [data-testid="stHorizontalBlock"] {flex-wrap: nowrap; gap: 10px;}
+[class*="st-key-bg2_"] [data-testid="stColumn"] {min-width: 0; width: auto; flex: 1 1 0;}
+[class*="st-key-bg"] .stButton > button {min-height: 64px; justify-content: flex-start; padding: 12px 18px; border-radius: 18px;
+  background: #fff; border: 1px solid #E5E7E1; color: var(--ink); font-weight: 600; font-size: 16px;}
+[class*="st-key-bg"] .stButton > button > div {justify-content: flex-start; width: 100%;}
+[class*="st-key-bg"] .stButton > button[kind="primary"] {background: var(--jt-l); border-color: var(--jt); color: var(--jt-d);}
+[class*="st-key-rc_"] [role="radiogroup"] {display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; width: 100%;}
+@media (min-width: 768px) {[class*="st-key-rc_"] [role="radiogroup"] {grid-template-columns: repeat(3, 1fr);}}
+[class*="st-key-rc_"] label[data-baseweb="radio"] {background: #fff; border: 1px solid #E5E7E1; border-radius: 18px; padding: 16px 16px;
+  margin: 0; align-items: flex-start; min-height: 104px; width: 100%;}
+[class*="st-key-rc_"] label[data-baseweb="radio"] > div:first-child {display: none;}
+[class*="st-key-rc_"] label[data-baseweb="radio"]:has(input:checked) {background: var(--jt-l); border-color: var(--jt);}
+[class*="st-key-rc_"] label[data-baseweb="radio"] p {font-size: 16px; font-weight: 700; color: var(--ink);}
+[class*="st-key-rc_"] label[data-baseweb="radio"] [data-testid="stCaptionContainer"] p {font-size: 13.5px; font-weight: 400; color: var(--sub);}
+.st-key-wizcard .st-key-wiznav {margin-top: 18px;}
+.st-key-wiznav .stButton > button {border-radius: 999px; min-height: 54px; font-size: 16px;}
+.sumbar .pill {background: var(--jt-l); color: var(--jt-d);}
 </style>
 """, unsafe_allow_html=True)
 
@@ -540,10 +572,11 @@ def render_where(p, origins):
                       label_visibility="collapsed")
 
 
-def render_details(p, D):
+def render_details(p, D, header=True):
     """선택: 세부 조건(접어 두고 필요할 때만)"""
     c37 = D["conf37"]
-    q("더 꼼꼼하게 고를까요?", required=False, hint="고르지 않아도 추천을 받을 수 있어요. 필요한 항목만 펼쳐 보세요.")
+    if header:
+        q("더 꼼꼼하게 고를까요?", required=False, hint="고르지 않아도 추천을 받을 수 있어요. 필요한 항목만 펼쳐 보세요.")
     with st.expander("⏰ 출발 시각과 이동 거리"):
         st.markdown("**시각 기준**")
         choice("시각 기준", TMODE_OPTS, p + "tmode",
@@ -966,16 +999,15 @@ def render_personal(res, kind):
     stale, live_ok = stale_check(res, info)
     if stale:
         st.warning("저장된 추천 결과입니다. " + " ".join(stale) + " 최신 정보로 보려면 '추천 받기'를 다시 눌러 주세요.")
-    show_weather(res, info)
-    for n in notes:
-        (st.warning if re.search(r"확인하지 못|조회 실패|오래|자제|주의|특보", n) else st.info)(n)
-    if res.get("party_note"):
-        st.caption(res["party_note"])
-    # 2) 추천 카드
-    sec(f"{res['origin']} 대신, 이런 곳은 어떠세요?")
+    # 2) 추천 관광지 3곳(여행 취향 맞춤은 위 질문 카드에 제목이 있다)
+    if kind != "ml":
+        sec(f"{res['origin']} 대신, 이런 곳은 어떠세요?")
     row0 = stt.iloc[0] if len(stt) else None
     if top.empty:
         st.error("조건에 맞는 추천 관광지가 없습니다.")
+        show_weather(res, info)
+        for n in notes:
+            (st.warning if re.search(r"확인하지 못|조회 실패|오래|자제|주의|특보", n) else st.info)(n)
         if row0 is not None:
             st.write("후보가 줄어든 과정: " + str(row0["사유"]))
         st.info("날씨를 '반영 안 함'으로 바꾸거나, 필수 조건(편의시설·활동 강도·예산·선택 활동만)을 줄이거나, 다른 날짜·출발지를 골라 보세요.")
@@ -989,6 +1021,7 @@ def render_personal(res, kind):
             st.info(f"고른 활동에 맞는 후보가 부족해 다른 활동 관광지도 넣었습니다: {', '.join(miss)}. "
                     "'선택한 활동만 추천'을 켜면 고른 활동만 보여 줍니다.")
     live = (res.get("live") or {}) if live_ok else {}
+    show_weather(res, info)                                         # 방문일 날씨 요약(한 줄)은 카드 바로 위
     for _, r in top.iterrows():
         poi = P.loc[r["hubTatsCd"]] if r["hubTatsCd"] in P.index else pd.Series(dtype=object)
         why = reasons(r, poi, info, kind, res.get("acts", []), res.get("proba"), classes)
@@ -998,6 +1031,10 @@ def render_personal(res, kind):
             if known(r.get("안내문구")):
                 st.info(str(r["안내문구"]))
             st.dataframe(detail_table(r, poi, live.get(r["hubTatsCd"])), hide_index=True, use_container_width=True)
+    for n in notes:                                                 # 그 밖의 안내는 카드 아래
+        (st.warning if re.search(r"확인하지 못|조회 실패|오래|자제|주의|특보", n) else st.info)(n)
+    if res.get("party_note"):
+        st.caption(res["party_note"])
     # 3) 현재 교통(요청할 때만)
     if st.button("🚦 지금 교통으로 이동시간 확인하기 (순위는 그대로)", key=f"live_{kind}", use_container_width=True):
         if not (secret("NAVER_CLIENT_ID") and secret("NAVER_CLIENT_SECRET")):
@@ -1272,25 +1309,42 @@ def page_basic():
         st.write(f"• 처리 시간: " + ", ".join(f"{k} {v:.2f}초" for k, v in res["timings"].items()))
 
 
-# 여행 취향 맞춤 추천 — 단계별 입력(모델 입력 8개는 모두 필수, 세부 조건은 선택)
-ML_STEPS = ["어디로·언제", "누구와", "여행 스타일", "나에 대해", "세부 조건"]
+# 여행 취향 맞춤 추천 — 한 화면에 질문 하나씩(5단계). 모델 입력 8개는 모두 필수, 세부 조건은 마지막 단계에서 선택.
+ML_STEPS = ["언제·어디로", "누구와", "이동수단", "여행 스타일", "여행자 정보"]
 ML_KEYS = {"인원구간": "m_n", "동반": "m_with", "여행목적": "m_purp", "선택요인": "m_why", "체류구간": "m_stay",
            "주교통": "m_trans", "연령대": "m_age", "성별": "m_sex"}
-ML_REQ = {2: ["인원구간", "동반"], 3: ["여행목적", "선택요인", "체류구간", "주교통"], 4: ["연령대", "성별"]}
-ML_Q = {"인원구간": ("몇 명이서 여행하세요?", None), "동반": ("누구와 함께 오셨나요?", "여러 개를 골라도 돼요."),
-        "여행목적": ("이번 제주 여행의 목적은 무엇인가요?", None), "선택요인": ("제주를 고른 가장 큰 이유는요?", None),
-        "체류구간": ("제주에 며칠 머무세요?", None), "주교통": ("주로 무엇을 타고 다니세요?", None),
-        "연령대": ("나이대가 어떻게 되세요?", "비슷한 여행자의 취향을 찾는 데만 써요."),
-        "성별": ("성별을 알려 주세요", "비슷한 여행자의 취향을 찾는 데만 써요.")}
+ML_REQ = {1: ["체류구간"], 2: ["동반", "인원구간"], 3: ["주교통"], 4: ["여행목적", "선택요인"], 5: ["연령대", "성별"]}
+ML_TITLE = {1: ("언제, 어디로 떠나시나요?", "원래 가려던 관광지와 방문 날짜를 골라 주세요. 그 근처에서 덜 붐비는 곳을 찾아 드려요."),
+            2: ("누구와 함께 떠나시나요?", "함께하는 사람을 모두 골라 주세요."),
+            3: ("어떻게 이동하시나요?", "주로 이용할 이동수단을 골라 주세요."),
+            4: ("어떤 여행을 좋아하시나요?", "이번 여행의 목적과 제주를 고른 이유를 알려 주세요."),
+            5: ("마지막으로, 여행자 정보를 알려 주세요", "비슷한 여행자가 좋아한 활동을 찾는 데만 쓰고 저장하지 않아요.")}
+ML_SUB = {"체류구간": "제주에 며칠 머무세요?", "인원구간": "모두 몇 명인가요?", "여행목적": "이번 여행의 목적은요?",
+          "선택요인": "제주를 고른 가장 큰 이유는요?", "연령대": "나이대", "성별": "성별", "동반": "함께하는 사람", "주교통": "이동수단"}
 ML_ORDER = {"인원구간": ["1명", "2명", "3~4명", "5~9명", "10명 이상"],
+            "동반": ["혼자", "친구·연인", "가족", "직장동료", "반려동물", "기타동반"],
             "여행목적": ["휴가·순수여행", "비즈니스·교육", "기타여행"],
             "선택요인": ["자연경관", "휴양·휴식", "음식·미식", "비용·편의", "기타요인"],
             "주교통": ["렌터카", "자차·지인차량", "버스", "택시", "전세버스", "기타교통"]}
-ML_ICON = {"혼자": "🙋", "가족": "👨‍👩‍👧", "친구·연인": "💑", "직장동료": "💼", "반려동물": "🐶", "기타동반": "👥",
-           "휴가·순수여행": "🏝️", "비즈니스·교육": "💼", "기타여행": "✨", "자연경관": "🌿", "휴양·휴식": "🛌",
-           "음식·미식": "🍊", "비용·편의": "💰", "기타요인": "✨", "렌터카": "🚗", "자차·지인차량": "🚙", "버스": "🚌",
-           "택시": "🚕", "전세버스": "🚍", "기타교통": "🛵"}
-ML_TEXT = {"기타여행": "기타", "기타요인": "기타", "기타교통": "기타", "기타동반": "기타"}
+# (아이콘, 이름, 설명) — 아이콘은 Streamlit 내장 Material 아이콘(외부 이미지 없음)
+ML_META = {
+    "혼자": (":material/person:", "혼자", ""), "친구·연인": (":material/favorite:", "친구·연인", ""),
+    "가족": (":material/home:", "가족", ""), "직장동료": (":material/work:", "직장동료", ""),
+    "반려동물": (":material/pets:", "반려동물과", ""), "기타동반": (":material/groups:", "그 밖의 일행", ""),
+    "렌터카": (":material/directions_car:", "렌터카", "어디든 자유롭게 다닐 수 있어요"),
+    "자차·지인차량": (":material/garage:", "내 차·지인 차", "배로 가져온 차나 지인 차로 다녀요"),
+    "버스": (":material/directions_bus:", "버스", "버스로 주요 코스를 다녀요"),
+    "택시": (":material/local_taxi:", "택시", "가고 싶은 곳만 콕 집어 다녀요"),
+    "전세버스": (":material/airport_shuttle:", "전세버스", "단체로 함께 움직여요"),
+    "기타교통": (":material/pedal_bike:", "기타", "자전거·도보 등 그 밖의 방법"),
+    "휴가·순수여행": (":material/beach_access:", "휴가·여행", "쉬고 즐기러 왔어요"),
+    "비즈니스·교육": (":material/business_center:", "출장·교육", "일정 사이에 짬을 내요"),
+    "기타여행": (":material/more_horiz:", "기타", "그 밖의 목적이에요"),
+    "자연경관": (":material/landscape:", "자연경관", ""), "휴양·휴식": (":material/spa:", "휴양·휴식", ""),
+    "음식·미식": (":material/restaurant:", "음식·미식", ""), "비용·편의": (":material/savings:", "비용·편의", ""),
+    "기타요인": (":material/more_horiz:", "기타", ""),
+    "1~2일": (None, "당일~1박 2일", ""), "3일": (None, "2박 3일", ""), "4일": (None, "3박 4일", ""),
+    "5~7일": (None, "5~7일", ""), "8일 이상": (None, "8일 이상", "")}
 
 
 def ml_options(field, uv, spec):
@@ -1300,7 +1354,52 @@ def ml_options(field, uv, spec):
 
 
 def ml_fmt(v):
-    return f"{ML_ICON[v]} {ML_TEXT.get(v, v)}" if v in ML_ICON else ML_TEXT.get(v, v)
+    """선택형 버튼 글자(아이콘 + 이름)"""
+    ic, name, _ = ML_META.get(v, (None, v, ""))
+    return f"{ic} {name}" if ic else name
+
+
+def ml_text(v):
+    return ML_META.get(v, (None, v, ""))[1]
+
+
+def _pick(key, value, multi):
+    ss = st.session_state
+    if multi:
+        cur = list(ss.get(key) or [])
+        cur.remove(value) if value in cur else cur.append(value)
+        ss[key] = cur
+    else:
+        ss[key] = value
+
+
+def grid_buttons(key, options, cols=2, multi=False):
+    """아이콘 카드 버튼(고른 항목은 강조). 행 단위로 배치해 모바일에서도 순서가 유지된다."""
+    cur = st.session_state.get(key)
+    with st.container(key=f"bg{cols}_{key}"):
+        for i in range(0, len(options), cols):
+            row = st.columns(cols)
+            for j, o in enumerate(options[i:i + cols]):
+                ic, name, _ = ML_META.get(o, (None, o, ""))
+                on = (o in (cur or [])) if multi else cur == o
+                row[j].button(name, key=f"{key}__{i + j}", icon=ic, type="primary" if on else "secondary",
+                              use_container_width=True, on_click=_pick, args=(key, o, multi))
+
+
+def radio_cards(label, key, options):
+    """이름 + 설명이 있는 선택 카드(라디오, 설명은 captions)"""
+    kw = {}
+    if st.session_state.get(key) is None:                       # 아직 안 고름 → 아무것도 선택하지 않은 상태로 시작
+        st.session_state.pop(key, None)
+        kw = {"index": None}
+    with st.container(key=f"rc_{key}"):
+        st.radio(label, options, key=key, format_func=ml_fmt, captions=[ML_META.get(o, ("", "", ""))[2] for o in options],
+                 label_visibility="collapsed", **kw)
+
+
+def pill_choice(label, key, options):
+    """짧은 선택지는 알약 버튼(st.pills). 처음에는 아무것도 고르지 않은 상태"""
+    choice(label, options, key, fmt=ml_fmt)
 
 
 def ml_model_input():
@@ -1312,27 +1411,35 @@ def ml_model_input():
 
 def ml_missing(steps):
     mi = ml_model_input()
-    return [ML_Q[f][0] for s in steps for f in ML_REQ.get(s, []) if not mi[f]]
+    return [ML_SUB[f] for s in steps for f in ML_REQ.get(s, []) if not mi[f]]
 
 
 def stepper(step, n=len(ML_STEPS)):
-    dots = "".join(f'<span class="{"on" if i == step else ("done" if i < step else "")}">{esc(s)}</span>'
-                   for i, s in enumerate(ML_STEPS, start=1))
-    st.markdown(f'<div class="stepper"><div class="top"><span><b>{step}</b> / {n} 단계 · {esc(ML_STEPS[step - 1])}</span>'
-                f'<span>{round(step / n * 100)}%</span></div><div class="bar"><i style="width:{step / n * 100:.0f}%"></i></div>'
-                f'<div class="dots">{dots}</div></div>', unsafe_allow_html=True)
+    """분할 진행 막대 + 'n / 5'"""
+    seg = "".join(f'<i class="{"on" if i <= step else ""}"></i>' for i in range(1, n + 1))
+    st.markdown(f'<div class="segbar"><div class="segs">{seg}</div><span>{min(step, n)} / {n}</span></div>', unsafe_allow_html=True)
+
+
+def wiz_title(step):
+    t, d = ML_TITLE[step]
+    st.markdown(f'<div class="wq">{esc(t)}</div><div class="wd">{esc(d)}</div>', unsafe_allow_html=True)
+
+
+def wsub(text, note=None):
+    st.markdown(f'<div class="wsub">{esc(text)}' + (f' <small>{esc(note)}</small>' if note else "") + '</div>', unsafe_allow_html=True)
 
 
 def ml_summary(c):
     mi = ml_model_input()
-    pills = [c["origin"], c["date"].strftime("%m월 %d일"), mi["인원구간"], " · ".join(mi["동반"]), mi["여행목적"],
-             mi["선택요인"], mi["체류구간"], mi["주교통"], mi["연령대"], mi["성별"]]
+    pills = [c["origin"], c["date"].strftime("%m월 %d일"), mi["체류구간"] and ml_text(mi["체류구간"]), mi["인원구간"],
+             " · ".join(ml_text(x) for x in mi["동반"]), mi["주교통"] and ml_text(mi["주교통"]),
+             mi["여행목적"] and ml_text(mi["여행목적"]), mi["선택요인"] and ml_text(mi["선택요인"]), mi["연령대"], mi["성별"]]
     extra = [x for x in [c["time_mode"] != "입력 안 함" and f"{c['time_mode']} {c['time'].strftime('%H:%M')}",
                          c["companions"] and "함께: " + ", ".join(c["companions"]),
                          c["budget"] != "제한 없음" and c["budget"], c["amen"] and "편의시설: " + ", ".join(c["amen"]),
                          c["wx_preset"] and f"날씨 가정: {c['wx_preset']}"] if x]
-    st.markdown('<div class="sumbar"><b>선택한 조건</b><br>' + "".join(f'<span class="pill">{esc(ml_fmt(x) if x in ML_ICON else x)}</span>'
-                for x in pills + extra if x) + "</div>", unsafe_allow_html=True)
+    st.markdown('<div class="sumbar">' + "".join(f'<span class="pill">{esc(x)}</span>' for x in pills + extra if x) + "</div>",
+                unsafe_allow_html=True)
 
 
 def run_and_store(kind, key, c, model_inp=None, acts=None, acts_only=False):
@@ -1356,58 +1463,77 @@ def page_ml():
     D, origins, spec = core["D"], core["origins"], core["spec"]
     uv, ss = spec["ui_values"], st.session_state
     cond_init("m_", origins)
-    for f, k in ML_KEYS.items():                                   # 필수 질문은 미리 골라 두지 않는다
-        ss.setdefault(k, [] if f == "동반" else None)
-    keep(list(ML_KEYS.values()))
+    ss.setdefault("m_with", [])                                     # 버튼으로 고르는 값(위젯 아님)
+    keep([k for f, k in ML_KEYS.items() if f != "동반"])
     ss.setdefault("m_step", 1)
-    step = ss["m_step"]
-    if step > len(ML_STEPS):                                      # 결과 화면
-        c = cond_get("m_")
-        ml_summary(c)
-        a, b = st.columns(2)
-        if a.button("✏️ 조건 바꾸기", key="m_edit", use_container_width=True):
-            ss["m_step"] = len(ML_STEPS)
-            st.rerun()
-        if b.button("↺ 처음부터 다시", key="m_restart", use_container_width=True):
-            ss["m_step"] = 1
-            st.rerun()
+    step, n = ss["m_step"], len(ML_STEPS)
+    if step > n:                                                    # 결과: 추천 관광지 3곳
+        with st.container(key="wizcard"):
+            stepper(n)
+            c = cond_get("m_")
+            st.markdown(f'<div class="wq">{esc(c["origin"])} 대신,<br>이런 곳은 어떠세요?</div>'
+                        f'<div class="wd">고른 조건으로 가까운 숨은 여행지 3곳을 찾았어요.</div>', unsafe_allow_html=True)
+            ml_summary(c)
+            with st.container(key="wiznav"):
+                a, b = st.columns([1, 1])
+                if a.button("조건 바꾸기", key="m_edit", icon=":material/tune:", use_container_width=True):
+                    ss["m_step"] = n
+                    st.rerun()
+                if b.button("처음부터", key="m_restart", icon=":material/restart_alt:", use_container_width=True):
+                    ss["m_step"] = 1
+                    st.rerun()
         if ss.get("ml_res"):
             render_personal(ss["ml_res"], "ml")
         return
-    stepper(step)
-    with st.container(border=True):
+    with st.container(key="wizcard"):
+        stepper(step)
+        wiz_title(step)
         if step == 1:
             render_where("m_", origins)
-        elif step in ML_REQ:
-            for f in ML_REQ[step]:
-                qt, hint = ML_Q[f]
-                q(qt, hint=hint)
-                choice(qt, ml_options(f, uv, spec), ML_KEYS[f], multi=(f == "동반"), fmt=ml_fmt)
+            wsub(ML_SUB["체류구간"], "필수")
+            pill_choice("체류 기간", ML_KEYS["체류구간"], ml_options("체류구간", uv, spec))
+        elif step == 2:
+            wsub(ML_SUB["동반"], "여러 개 선택")
+            grid_buttons(ML_KEYS["동반"], ml_options("동반", uv, spec), cols=2, multi=True)
+            wsub(ML_SUB["인원구간"], "필수")
+            pill_choice("여행 인원", ML_KEYS["인원구간"], ml_options("인원구간", uv, spec))
+        elif step == 3:
+            radio_cards("이동수단", ML_KEYS["주교통"], ml_options("주교통", uv, spec))
+        elif step == 4:
+            wsub(ML_SUB["여행목적"], "필수")
+            radio_cards("여행 목적", ML_KEYS["여행목적"], ml_options("여행목적", uv, spec))
+            wsub(ML_SUB["선택요인"], "필수")
+            pill_choice("선택 이유", ML_KEYS["선택요인"], ml_options("선택요인", uv, spec))
         else:
-            ml_summary(cond_get("m_"))
-            render_details("m_", D)
+            wsub(ML_SUB["연령대"], "필수")
+            pill_choice("연령대", ML_KEYS["연령대"], ml_options("연령대", uv, spec))
+            wsub(ML_SUB["성별"], "필수")
+            pill_choice("성별", ML_KEYS["성별"], ml_options("성별", uv, spec))
+            st.markdown('<div class="wline"></div><div class="wopt">더 정확한 추천을 위한 선택 옵션</div>', unsafe_allow_html=True)
+            render_details("m_", D, header=False)
             st.caption("방문 월과 계절은 방문 날짜에서 자동으로 정합니다. 실제 나이·동반자 나이는 취향 예측에 넣지 않고 입장료·이용 연령 확인에만 씁니다.")
-    last = step == len(ML_STEPS)
-    with st.container(key="wiznav"):
-        a, b = st.columns(2)
-        back = a.button("← 이전", key="m_prev", use_container_width=True, disabled=step == 1)
-        nxt = b.button("추천 받기" if last else "다음 →", key="m_go" if last else "m_next", type="primary", use_container_width=True)
+        last = step == n
+        with st.container(key="wiznav"):
+            a, b = st.columns([1, 3.2])
+            back = a.button("이전", key="m_prev", use_container_width=True, disabled=step == 1)
+            nxt = b.button("추천 받기  ›" if last else "다음  ›", key="m_go" if last else "m_next", type="primary",
+                           use_container_width=True)
     if back:
         ss["m_step"] = step - 1
         st.rerun()
     if nxt and not last:
         miss = ml_missing([step])
         if miss:
-            st.warning("아직 고르지 않은 질문이 있어요: " + " / ".join(miss))
+            st.warning("아직 고르지 않은 항목이 있어요: " + " / ".join(miss))
         else:
             ss["m_step"] = step + 1
             st.rerun()
     if nxt and last:
         miss = ml_missing(list(ML_REQ))
         if miss:
-            st.error("앞 단계에서 고르지 않은 질문이 있어요: " + " / ".join(miss))
+            st.error("앞 단계에서 고르지 않은 항목이 있어요: " + " / ".join(miss))
         elif run_and_store("ml", "ml_res", cond_get("m_"), ml_model_input()):
-            ss["m_step"] = len(ML_STEPS) + 1
+            ss["m_step"] = n + 1
             st.rerun()
 
 
