@@ -399,7 +399,7 @@ def build_condition(c, D, origins, party_band=None, model_age=None):
         in_range = rc.rc_today() <= c["date"] < rc.rc_today() + dt.timedelta(days=rc.RC_WX_MAX_DAYS)
         fetched = forecast_cached(round(float(o["mapY"]), 4), round(float(o["mapX"]), 4)) if in_range else None
         timings["날씨 예보 조회"] = time.perf_counter() - t0
-        wxv = rc.rc_wx_for_visit(fetched, c["date"])
+        wxv = {**rc.rc_wx_for_visit(fetched, c["date"]), "조회시각": (fetched or {}).get("조회시각", "")}
         kw["situations"] = wxv["상황"]
         kw["wx_source"] = "Open-Meteo 예보(출발지 좌표)"
         if wxv["상황"] is not None:
@@ -577,7 +577,7 @@ def render_personal(res, kind):
                + (f" — {', '.join(info['적용날씨'])}" if info["적용날씨"] else "")
                + f" · 예보: {res['wx']['상태']} · **기상특보** {kst}"
                + (f"(조회 {k['조회시각'][11:16]})" if k.get("조회시각") and not kst.startswith("반영") else ""))
-    st.markdown(wx_line)
+    show_weather(res, info)
     for n in notes:
         (st.warning if re.search(r"확인하지 못|조회 실패|오래|자제|주의|특보", n) else st.info)(n)
     if res.get("party_note"):
