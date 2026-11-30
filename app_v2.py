@@ -451,6 +451,29 @@ button[data-testid^="stBaseButton-pills"] {border-radius: 999px; padding: 6px 15
 .pcard.basic .pbody {padding: 18px 20px;}
 .ptag .rkb {display: inline-block; background: var(--jt); color: #fff; border-radius: 999px; padding: 2px 10px; margin-right: 8px;
             font-size: 12.5px; font-weight: 800;}
+/* 소개·평가 */
+.icard {background: #fff; border: 1px solid var(--line); border-radius: 22px; padding: 20px 22px; margin: 10px 0;}
+.icard .t {font-size: 18px; font-weight: 800; color: var(--ink); margin-bottom: 8px; letter-spacing: -.3px;}
+.icard p, .icard li {font-size: 15px; color: #334155; line-height: 1.75; margin: 0 0 8px 0;}
+.icard ul {padding-left: 18px; margin: 0;}
+.icard ul.src {list-style: none; padding: 0;}
+.icard ul.src li {padding: 10px 0; border-bottom: 1px solid #EEF2F2;}
+.icard ul.src li:last-child {border-bottom: 0;}
+.icard ul.src b {display: block; color: var(--jt); font-size: 13px;}
+.icard ul.src span {display: block; font-size: 13.5px; color: var(--sub);}
+.icard .note {font-size: 13px; color: var(--sub); margin-top: 10px;}
+.icard .fb:last-child {border-bottom: 0;}
+[data-baseweb="tab-list"] {gap: 6px; flex-wrap: wrap;}
+button[data-baseweb="tab"] {border-radius: 999px; padding: 6px 16px; background: #fff; border: 1px solid var(--line); height: auto;}
+button[data-baseweb="tab"][aria-selected="true"] {background: var(--jt); border-color: var(--jt);}
+button[data-baseweb="tab"][aria-selected="true"] p {color: #fff;}
+[data-baseweb="tab-highlight"], [data-baseweb="tab-border"] {display: none;}
+.st-key-fbpick [role="radiogroup"] {gap: 6px; flex-wrap: wrap;}
+.st-key-fbpick label[data-baseweb="radio"] {background: #fff; border: 1px solid #E5E7E1; border-radius: 999px; padding: 8px 14px; margin: 0;}
+.st-key-fbpick label[data-baseweb="radio"] > div:first-child {display: none;}
+.st-key-fbpick label[data-baseweb="radio"]:has(input:checked) {background: var(--jt-l); border-color: var(--jt);}
+.st-key-fbpick label[data-baseweb="radio"]:has(input:checked) p {color: var(--jt-d); font-weight: 700;}
+.st-key-fbpick [data-testid="stWidgetLabel"] p {font-size: 16px; font-weight: 800; color: var(--ink);}
 </style>
 """, unsafe_allow_html=True)
 
@@ -1767,22 +1790,23 @@ def fb_pw_ok(pw):
 
 
 def page_feedback():
-    st.markdown("**추천은 어떠셨나요?** 남겨 주신 의견은 서비스 개선에 쓰이며, 아래 목록에 다른 이용자에게도 공개됩니다.")
+    st.markdown('<div class="wq">추천은 어떠셨나요?</div><div class="wd">남겨 주신 의견은 서비스 개선에 쓰이며, '
+                '아래 목록에 다른 이용자에게도 공개됩니다.</div>', unsafe_allow_html=True)
     if not fb_ready():
         st.info("의견 저장소가 아직 연결되지 않았습니다. 관리자가 연결하면 의견을 남길 수 있습니다.")
         return
     if st.session_state.get("fb_flash"):
         st.success(st.session_state.pop("fb_flash"))
-    with st.form("feedback", clear_on_submit=True):
-        a, b = st.columns(2)
-        sat = a.radio("추천 결과 만족도", FB_SAT, index=None)          # 미리 골라 두지 않는다
-        visit = b.radio("추천받은 곳에 가 볼 의향", FB_VISIT, index=None)
+    with st.form("feedback", clear_on_submit=True), st.container(key="fbpick"):
+        sat = st.radio("추천 결과 만족도", FB_SAT, index=None, horizontal=True,   # 미리 골라 두지 않는다
+                       format_func=lambda x: f"{'★' * (FB_SAT.index(x) + 1)} {x}")
+        visit = st.radio("추천받은 곳에 가 볼 의향", FB_VISIT, index=None, horizontal=True)
         used = st.multiselect("사용한 추천 방식", MODES)
         a, b = st.columns(2)
         nick = a.text_input("닉네임(선택)", max_chars=20, placeholder="비워 두면 '여행자'")
         pw = b.text_input("비밀번호(숫자 4~8자리, 수정·삭제할 때 필요)", type="password", max_chars=8)
         txt = st.text_area("한 줄 의견(선택) — 이름·연락처 등 개인정보는 적지 마세요", max_chars=300)
-        ok = st.form_submit_button("의견 남기기", type="primary")
+        ok = st.form_submit_button("의견 남기기", type="primary", use_container_width=True)
     if ok:
         last = st.session_state.get("fb_last", 0.0)
         if sat is None or visit is None:
@@ -1819,6 +1843,7 @@ def page_feedback():
     b.metric("평균 만족도", f"{sat_n.mean():.1f} / 5" if sat_n.notna().any() else "-")
     c.metric("방문 의향(있음 이상)", f"{(vis_n >= 4).mean():.0%}" if vis_n.notna().any() else "-")
     st.caption("앱 이용자가 남긴 의견이라 표본이 작고 치우칠 수 있습니다.")
+    st.markdown('<div class="wsub">다른 여행자들의 의견</div>', unsafe_allow_html=True)
     rows = ""
     for _, r in df.head(20).iterrows():
         n = pd.to_numeric(r["만족도"], errors="coerce")
@@ -1827,7 +1852,7 @@ def page_feedback():
         rows += (f'<div class="fb"><div class="fbh"><b>{esc(r["닉네임"])}</b> <span class="star">{stars}</span>'
                  f'<span class="d">{esc(r["작성시각"])}{edited}</span></div>'
                  + (f'<div>{esc(r["의견"])}</div>' if known(r["의견"]) else "") + "</div>")
-    st.markdown(rows, unsafe_allow_html=True)
+    st.markdown(f'<div class="icard">{rows}</div>', unsafe_allow_html=True)
     fb_edit(df)
 
 
@@ -1881,32 +1906,55 @@ def fb_edit(df):
             st.rerun()                                        # 목록을 새로 그린다(예외 처리 밖에서 호출)
 
 
+SOURCES_DEFAULT = [
+    ["관광지 사진", "한국관광공사 TourAPI(국문 관광정보 서비스)", "공공누리 제1유형·제3유형(출처표시). 제3유형 사진은 자르거나 바꾸지 않고 원래 비율로 보여 줍니다."],
+    ["관광지 상세 정보", "한국관광공사 TourAPI · 비짓제주 · 관광공사 반려동물 동반여행 정보", "운영시간·입장료·편의시설(확인 날짜는 각 관광지 상세 정보에 표시)"],
+    ["관광수요", "티맵 내비게이션 관광지 도착 수", "후보 선정·관광수요 여유 점수"],
+    ["여행자 특성", "2024·2025 제주 방문관광객 실태조사", "활동 선호 예측 모델 학습(앱에서는 재학습 없음)"],
+    ["날씨·기상특보", "Open-Meteo · 기상청 기상특보(공공데이터포털)", "방문일 예보·현재 날씨·특보"],
+    ["교통·지도", "네이버 Directions API · OpenStreetMap", "자동차 경로·현재 교통 · 지도 바탕(© OpenStreetMap contributors)"]]
+
+
+def icard(title, body_html):
+    st.markdown(f'<div class="icard"><div class="t">{esc(title)}</div>{body_html}</div>', unsafe_allow_html=True)
+
+
+def paras(text):
+    return "".join(f"<p>{esc(x)}</p>" for x in str(text).split("\n\n") if x.strip())
+
+
 def page_about():
-    hero("서비스 소개 및 평가", "개발 배경, 이용 방법, 활용 데이터, 추천 방식, 한계, 개인정보 처리 방식을 안내합니다.")
+    hero("<em>숨은 제주</em>를 이렇게 찾아 드려요", "만든 이유, 이용 방법, 추천 방식, 사용한 데이터와 출처, 개인정보 처리 방식을 안내합니다.")
     S = load_summary() or {}
-    t1, t2, t3, t4 = st.tabs(["서비스 소개", "데이터·API", "개인정보", "평가"])
+    t1, t2, t3, t4 = st.tabs(["서비스 소개", "데이터·출처", "개인정보", "평가"])
     with t1:
         for h, body in S.get("소개", []):
-            st.markdown(f"**{h}**")
-            st.markdown(body)
+            icard(h, paras(body))
     with t2:
+        src = S.get("자료출처") if isinstance(S.get("자료출처"), list) else SOURCES_DEFAULT
+        icard("사진·자료 출처와 이용 조건",
+              '<ul class="src">' + "".join(f"<li><b>{esc(a)}</b> {esc(b)}<span>{esc(c)}</span></li>" for a, b, c in src) + "</ul>"
+              + '<p class="note">관광지 사진: 한국관광공사 TourAPI(공공누리 제1·3유형). 각 사진에도 출처와 유형을 표시합니다. '
+                '공공기관이 이 서비스를 후원하거나 특별한 관계가 있다는 뜻은 아닙니다.</p>')
+        st.markdown('<div class="wsub">사용한 데이터</div>', unsafe_allow_html=True)
         st.dataframe(pd.DataFrame(S.get("데이터API", [])), hide_index=True, use_container_width=True)
-        st.markdown("**API 상태(이 서버의 설정 여부만 표시, 키 값은 표시하지 않음)**")
-        st.dataframe(pd.DataFrame([
-            ("네이버 Directions", "설정됨" if secret("NAVER_CLIENT_ID") and secret("NAVER_CLIENT_SECRET") else "설정 안 됨 → 분석 기준 시간 사용"),
-            ("공공데이터포털(기상청 특보)", "설정됨" if secret("TOUR_API_KEY") else "설정 안 됨 → 특보 '조회 실패(인증키 없음)'"),
-            ("Open-Meteo", "인증키 필요 없음")], columns=["API", "상태"]), hide_index=True, use_container_width=True)
-        miss = missing_files(CORE_FILES)
-        st.markdown("**앱 필요 파일**")
-        st.dataframe(pd.DataFrame([(f, "있음" if f not in miss else "없음") for f in CORE_FILES], columns=["파일", "상태"]),
-                     hide_index=True, use_container_width=True)
-        if not miss:
-            st.caption(f"데이터 버전 {load_core()['D']['version']} · 37단원 상세 정보 확인 날짜는 추천 카드의 상세 정보에 표시합니다.")
+        with st.expander("서버 설정 상태(관리용)"):
+            st.markdown("**API 상태(이 서버의 설정 여부만 표시, 키 값은 표시하지 않음)**")
+            st.dataframe(pd.DataFrame([
+                ("네이버 Directions", "설정됨" if secret("NAVER_CLIENT_ID") and secret("NAVER_CLIENT_SECRET") else "설정 안 됨 → 분석 기준 시간 사용"),
+                ("공공데이터포털(기상청 특보)", "설정됨" if secret("TOUR_API_KEY") else "설정 안 됨 → 특보 '조회 실패(인증키 없음)'"),
+                ("Open-Meteo", "인증키 필요 없음")], columns=["API", "상태"]), hide_index=True, use_container_width=True)
+            miss = missing_files(CORE_FILES)
+            st.markdown("**앱 필요 파일**")
+            st.dataframe(pd.DataFrame([(f, "있음" if f not in miss else "없음") for f in CORE_FILES], columns=["파일", "상태"]),
+                         hide_index=True, use_container_width=True)
+            if not miss:
+                st.caption(f"데이터 버전 {load_core()['D']['version']} · 37단원 상세 정보 확인 날짜는 추천 카드의 상세 정보에 표시합니다.")
     with t3:
-        for n in S.get("개인정보", []):
-            st.markdown(f"- {n}")
+        icard("개인정보는 이렇게 다뤄요", "<ul>" + "".join(f"<li>{esc(n)}</li>" for n in S.get("개인정보", [])) + "</ul>")
     with t4:
-        page_feedback()
+        with st.container(key="wizcard"):
+            page_feedback()
 
 
 # ─────────────────────────────────────────────────────────────
