@@ -1056,9 +1056,10 @@ def load_summary():
 # 평가(의견) — 구글 스프레드시트에 저장. Secrets: GCP_SERVICE_ACCOUNT_JSON, FEEDBACK_SHEET_ID
 #   시트 열: 작성시각 | 닉네임 | 만족도 | 방문의향 | 사용방식 | 의견 | 공개(Y/N) — 관리자가 '공개'를 N으로 바꾸거나 행을 지우면 숨김
 # ─────────────────────────────────────────────────────────────
-FB_COLS = ["작성시각", "닉네임", "만족도", "방문의향", "사용방식", "의견", "공개"]
+FB_COLS = ["작성시각", "닉네임", "만족도", "방문의향", "사용방식", "의견", "공개", "글번호", "비밀번호", "수정시각"]
 FB_SAT = ["매우 불만족", "불만족", "보통", "만족", "매우 만족"]
 FB_VISIT = ["전혀 없음", "없음", "보통", "있음", "매우 있음"]
+FB_ID_COL = FB_COLS.index("글번호") + 1                      # 시트의 열 번호(1부터)
 
 
 def fb_ready():
@@ -1067,27 +1068,54 @@ def fb_ready():
 
 @st.cache_resource(show_spinner=False)
 def fb_sheet():
-    """구글 시트 첫 번째 탭(서비스 계정 인증). 머리글이 없으면 만든다."""
+    """구글 시트 첫 번째 탭(서비스 계정 인증). 머리글이 없거나 예전 머리글이면 새 머리글로 맞춘다."""
     import gspread
     from google.oauth2.service_account import Credentials
     info = json.loads(secret("GCP_SERVICE_ACCOUNT_JSON"))
     creds = Credentials.from_service_account_info(info, scopes=["https://www.googleapis.com/auth/spreadsheets"])
     ws = gspread.authorize(creds).open_by_key(secret("FEEDBACK_SHEET_ID")).sheet1
-    if ws.row_values(1)[:len(FB_COLS)] != FB_COLS:
-        if not ws.row_values(1):
-            ws.append_row(FB_COLS)
+    head = ws.row_values(1)
+    if not head:
+        ws.append_row(FB_COLS)
+    elif head[:len(FB_COLS)] != FB_COLS and head == FB_COLS[:len(head)]:   # 열이 추가된 경우 머리글만 늘린다
+        ws.update(range_name="A1", values=[FB_COLS])
     return ws
+
+
+def fb_hash(pw, salt):
+    """비밀번호는 원문을 저장하지 않고 소금(글번호)을 섞은 해시만 저장"""
+    import hashlib
+    return hashlib.pbkdf2_hmac("sha256", pw.encode(), salt.encode(), 100_000).hex()
 
 
 @st.cache_data(ttl=60, show_spinner=False)
 def fb_rows():
-    """공개(Y) 의견만, 최신순 (1분 보관)"""
+    """공개 의견만, 최신순 (1분 보관). 비밀번호 열은 화면 쪽으로 넘기지 않는다."""
     vals = fb_sheet().get_all_values()
     if len(vals) <= 1:
-        return pd.DataFrame(columns=FB_COLS)
-    df = pd.DataFrame([r + [""] * (len(FB_COLS) - len(r)) for r in vals[1:]], columns=vals[0][:len(FB_COLS)] + FB_COLS[len(vals[0]):])
-    df = df[df["공개"].str.upper().ne("N")]
+        return pd.DataFrame(columns=[c for c in FB_COLS if c != "비밀번호"])
+    df = pd.DataFrame([(r + [""] * len(FB_COLS))[:len(FB_COLS)] for r in vals[1:]], columns=FB_COLS)
+    df = df[df["공개"].str.upper().ne("N")].drop(columns=["비밀번호"])
     return df.iloc[::-1].reset_index(drop=True)
+
+
+def fb_find(ws, pid):
+    """글번호 → 시트 행 번호(없으면 None)"""
+    ids = ws.col_values(FB_ID_COL)
+    return ids.index(pid) + 1 if pid and pid in ids else None
+
+
+def fb_check(ws, pid, pw):
+    """→ (행 번호, 문제 문장). 비밀번호가 맞을 때만 행 번호를 돌려준다."""
+    row = fb_find(ws, pid)
+    if row is None:
+        return None, "의견을 찾지 못했어요. 이미 지워졌을 수 있어요."
+    saved = (ws.row_values(row) + [""] * len(FB_COLS))[FB_COLS.index("비밀번호")]
+    if not saved:
+        return None, "비밀번호 없이 남긴 예전 의견이라 수정·삭제할 수 없어요."
+    if fb_hash(pw, pid) != saved:
+        return None, "비밀번호가 맞지 않아요."
+    return row, ""
 
 
 def fb_clean(t, n):
@@ -1098,29 +1126,42 @@ def fb_clean(t, n):
     return t
 
 
+def fb_pw_ok(pw):
+    return bool(re.fullmatch(r"\d{4,8}", pw or ""))
+
+
 def page_feedback():
     st.markdown("**추천은 어떠셨나요?** 남겨 주신 의견은 서비스 개선에 쓰이며, 아래 목록에 다른 이용자에게도 공개됩니다.")
     if not fb_ready():
         st.info("의견 저장소가 아직 연결되지 않았습니다. 관리자가 연결하면 의견을 남길 수 있습니다.")
         return
+    if st.session_state.get("fb_flash"):
+        st.success(st.session_state.pop("fb_flash"))
     with st.form("feedback", clear_on_submit=True):
         a, b = st.columns(2)
-        sat = a.radio("추천 결과 만족도", FB_SAT, index=3, horizontal=False)
-        visit = b.radio("추천받은 곳에 가 볼 의향", FB_VISIT, index=3, horizontal=False)
+        sat = a.radio("추천 결과 만족도", FB_SAT, index=3)
+        visit = b.radio("추천받은 곳에 가 볼 의향", FB_VISIT, index=3)
         used = st.multiselect("사용한 추천 방식", MODES)
-        nick = st.text_input("닉네임(선택)", max_chars=20, placeholder="비워 두면 '여행자'")
+        a, b = st.columns(2)
+        nick = a.text_input("닉네임(선택)", max_chars=20, placeholder="비워 두면 '여행자'")
+        pw = b.text_input("비밀번호(숫자 4~8자리, 수정·삭제할 때 필요)", type="password", max_chars=8)
         txt = st.text_area("한 줄 의견(선택) — 이름·연락처 등 개인정보는 적지 마세요", max_chars=300)
         ok = st.form_submit_button("의견 남기기", type="primary")
     if ok:
         last = st.session_state.get("fb_last", 0.0)
-        if time.time() - last < 60:
+        if not fb_pw_ok(pw):
+            st.warning("비밀번호를 숫자 4~8자리로 입력해 주세요. 나중에 수정·삭제할 때 필요해요.")
+        elif time.time() - last < 60:
             st.warning("의견은 1분에 한 번만 남길 수 있어요.")
         else:
+            import secrets as _sec
+            pid = _sec.token_hex(4)
             row = [rc.rc_now().strftime("%Y-%m-%d %H:%M"), fb_clean(nick, 20) or "여행자", str(FB_SAT.index(sat) + 1),
-                   str(FB_VISIT.index(visit) + 1), ", ".join(used), fb_clean(txt, 300), "Y"]
+                   str(FB_VISIT.index(visit) + 1), ", ".join(used), fb_clean(txt, 300), "Y", pid, fb_hash(pw, pid), ""]
             try:
                 fb_sheet().append_row(row, value_input_option="RAW")
                 st.session_state["fb_last"] = time.time()
+                st.session_state["fb_mine"] = pid
                 fb_rows.clear()
                 st.success("의견이 등록되었습니다. 고맙습니다!")
             except Exception as e:
@@ -1144,10 +1185,59 @@ def page_feedback():
     for _, r in df.head(20).iterrows():
         n = pd.to_numeric(r["만족도"], errors="coerce")
         stars = "★" * int(n) + "☆" * (5 - int(n)) if pd.notna(n) and 1 <= n <= 5 else ""
+        edited = " · 수정됨" if known(r.get("수정시각")) else ""
         rows += (f'<div class="fb"><div class="fbh"><b>{esc(r["닉네임"])}</b> <span class="star">{stars}</span>'
-                 f'<span class="d">{esc(r["작성시각"])}</span></div>'
+                 f'<span class="d">{esc(r["작성시각"])}{edited}</span></div>'
                  + (f'<div>{esc(r["의견"])}</div>' if known(r["의견"]) else "") + "</div>")
     st.markdown(rows, unsafe_allow_html=True)
+    fb_edit(df)
+
+
+def fb_edit(df):
+    """내 의견 수정·삭제 — 글을 고르고 등록할 때 정한 비밀번호를 넣는다(로그인 없음)"""
+    mine = df[df["글번호"].astype(str).str.len() > 0].head(50)
+    if mine.empty:
+        return
+    with st.expander("내 의견 수정·삭제"):
+        label = {r["글번호"]: f'{r["닉네임"]} · {r["작성시각"]} · {short(r["의견"] or "(의견 없음)", 24)}' for _, r in mine.iterrows()}
+        ids = list(label)
+        default = ids.index(st.session_state["fb_mine"]) if st.session_state.get("fb_mine") in ids else 0
+        with st.form("fb_edit"):
+            pid = st.selectbox("의견 고르기", ids, index=default, format_func=lambda k: label[k])
+            pw = st.text_input("등록할 때 정한 비밀번호", type="password", max_chars=8)
+            act = st.radio("할 일", ["수정", "삭제"], horizontal=True)
+            st.caption("수정할 때만 아래 칸을 씁니다.")
+            a, b = st.columns(2)
+            sat = a.radio("만족도(수정)", FB_SAT, index=3, key="fbe_sat")
+            visit = b.radio("방문 의향(수정)", FB_VISIT, index=3, key="fbe_visit")
+            txt = st.text_area("의견(수정)", max_chars=300, key="fbe_txt")
+            go_ = st.form_submit_button("확인")
+        if go_:
+            tries = st.session_state.get("fb_tries", 0)
+            if tries >= 5:
+                st.error("비밀번호를 여러 번 틀려서 잠시 수정·삭제를 막았어요. 새로고침 후 다시 시도해 주세요.")
+                return
+            try:
+                ws = fb_sheet()
+                row, msg = fb_check(ws, pid, pw or "")
+                if row is None:
+                    st.session_state["fb_tries"] = tries + (msg == "비밀번호가 맞지 않아요.")
+                    st.warning(msg)
+                    return
+                if act == "삭제":
+                    ws.delete_rows(row)
+                    st.session_state["fb_flash"] = "의견을 삭제했어요."
+                else:
+                    ws.update(range_name=f"C{row}:F{row}", values=[[str(FB_SAT.index(sat) + 1), str(FB_VISIT.index(visit) + 1),
+                                                                   mine.loc[mine["글번호"] == pid, "사용방식"].iloc[0], fb_clean(txt, 300)]])
+                    ws.update(range_name=f"J{row}", values=[[rc.rc_now().strftime("%Y-%m-%d %H:%M")]])
+                    st.session_state["fb_flash"] = "의견을 수정했어요."
+                st.session_state["fb_tries"] = 0
+                fb_rows.clear()
+            except Exception as e:
+                st.error(f"처리하지 못했습니다({type(e).__name__}). 잠시 뒤 다시 시도해 주세요.")
+                return
+            st.rerun()                                        # 목록을 새로 그린다(예외 처리 밖에서 호출)
 
 
 def page_about():
