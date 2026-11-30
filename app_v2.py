@@ -190,7 +190,7 @@ def naver_cached(coord_list):
 # ─────────────────────────────────────────────────────────────
 st.markdown("""
 <style>
-.block-container {max-width: 1120px; padding-top: 1.6rem; padding-bottom: 3rem;}
+.block-container {max-width: 1120px; padding-top: 4rem; padding-bottom: 3rem;}
 .hero {background: linear-gradient(120deg, #087F8C, #12A89D); border-radius: 20px; padding: 30px 32px;
        color: #FFFFFF; margin-bottom: 18px;}
 .hero .label {font-size: 13px; font-weight: 700; letter-spacing: 2px; opacity: .92;}
