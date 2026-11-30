@@ -302,6 +302,9 @@ header[data-testid="stHeader"] {background: transparent;}
                            linear-gradient(180deg, rgba(3,26,30,0) 35%, rgba(3,26,30,.70) 100%);}
 @media (max-width: 640px) {.hero2 .shade {background: linear-gradient(180deg, rgba(3,26,30,.15) 0%, rgba(3,26,30,.55) 40%, rgba(3,26,30,.88) 100%);}}
 .hero2 .txt {position: relative; padding: 28px 22px; color: #fff; text-shadow: 0 2px 14px rgba(0,0,0,.45);}
+.hero2 .season {display: inline-block; font-size: 13.5px; font-weight: 700; background: rgba(255,255,255,.18);
+                border: 1px solid rgba(255,255,255,.35); border-radius: 999px; padding: 5px 12px; text-shadow: none;
+                backdrop-filter: blur(4px); -webkit-backdrop-filter: blur(4px);}
 .hero2 .eye {font-size: 12px; font-weight: 700; letter-spacing: 2.5px; opacity: .9;}
 .hero2 .h {font-size: clamp(29px, 6.4vw, 48px); font-weight: 800; line-height: 1.22; letter-spacing: -.6px; margin: 10px 0 12px 0;}
 .hero2 .h em {font-style: normal; color: #A7F3EA;}
@@ -490,16 +493,25 @@ def keep(keys):
 
 
 HERO_SPOTS = ["산방산유채꽃밭", "외돌개", "신창풍차해안"]   # 공공누리 제1유형(출처표시, 변형 가능) 사진만 메인 배경에 쓴다
+# 계절별 메인 사진(앞에서부터 사진이 있는 곳) + 문구. 모두 37-2 상세정보의 공공누리 제1유형 사진
+HERO_SEASON = {"봄": (["산방산유채꽃밭", "녹산로유채꽃도로"], "🌼", "봄 제주 · 유채꽃이 피는 계절"),
+               "여름": (["답다니수국밭", "김녕바닷길", "신흥해수욕장"], "🌊", "여름 제주 · 수국과 바다의 계절"),
+               "가을": (["아부오름", "군산오름", "천제연폭포"], "🍂", "가을 제주 · 오름을 걷기 좋은 계절"),
+               "겨울": (["위미동백나무군락", "산방산유채꽃밭"], "🌺", "겨울 제주 · 동백이 피는 계절")}
+
+
+def season_of(d):
+    return {3: "봄", 4: "봄", 5: "봄", 6: "여름", 7: "여름", 8: "여름", 9: "가을", 10: "가을", 11: "가을"}.get(d.month, "겨울")
 
 
 @st.cache_data(show_spinner=False)
-def hero_photo():
+def hero_photo(spots):
     """메인 배경 사진: 37-2 상세정보의 한국관광공사 사진 중 공공누리 제1유형. 없으면 None(그라데이션 배경)"""
     try:
         d = pd.read_csv(BASE_DIR / "37-2_상세정보_구조화.csv", encoding="utf-8-sig", usecols=["관광지", "사진URL", "사진이용조건"])
     except Exception:
         return None
-    for n in HERO_SPOTS:
+    for n in spots:                                    # 목록을 인자로 받아야 목록이 바뀌면 캐시도 새로 만든다
         r = d[d["관광지"].eq(n)]
         if len(r) and "제1유형" in str(r["사진이용조건"].iloc[0]) and known(r["사진URL"].iloc[0]):
             return {"이름": n, "url": re.sub(r"^http://", "https://", known(r["사진URL"].iloc[0]))}
@@ -1179,10 +1191,11 @@ MODE_INFO = {"기본 추천": ("🧭", "가장 빠르게", "원래 가려던 곳
 
 
 def page_home():
-    hp = hero_photo()
+    spots, ic, slogan = HERO_SEASON[season_of(rc.rc_today())]     # 오늘(한국 시간) 계절의 사진
+    hp = hero_photo(tuple(spots + [x for x in HERO_SPOTS if x not in spots]))
     img = (f'<img src="{esc(hp["url"])}" alt="{esc(hp["이름"])} 풍경" fetchpriority="high" decoding="async">'
            f'<span class="credit">사진 {esc(hp["이름"])} · 한국관광공사 · 공공누리 제1유형</span>') if hp else ""
-    st.markdown(f'<div class="hero2">{img}<div class="shade"></div><div class="txt"><div class="eye">JEJU SMART TRAVEL 2.0</div>'
+    st.markdown(f'<div class="hero2">{img}<div class="shade"></div><div class="txt"><span class="season">{ic} {esc(slogan)}</span>'
                 f'<div class="h">가려던 곳이 붐빈다면,<br><em>근처의 숨은 제주</em>로</div>'
                 f'<div class="d">이동거리와 관광객 수, 여행 스타일, 날씨와 운영시간까지 함께 보고 '
                 f'대신 가 볼 만한 곳을 골라 드려요.</div></div></div>', unsafe_allow_html=True)
