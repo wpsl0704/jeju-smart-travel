@@ -275,7 +275,8 @@ header[data-testid="stHeader"] {background: transparent;}
 @media (min-width: 768px) {.block-container {padding: 3.6rem 2rem 4rem 2rem;}}
 
 /* 상단 메뉴 */
-.brand {display: flex; align-items: center; gap: 10px; padding: 4px 0;}
+.brand {display: flex; align-items: center; gap: 10px; padding: 4px 0; text-decoration: none !important; width: fit-content;}
+.brand:hover .logo {background: var(--jt-d);}
 .brand .logo {width: 34px; height: 34px; border-radius: 11px; background: var(--jt); color: #fff; display: flex;
               align-items: center; justify-content: center; font-size: 18px;}
 .brand .nm {font-size: 17px; font-weight: 800; color: var(--ink); line-height: 1.15; letter-spacing: -.3px;}
@@ -509,12 +510,7 @@ button[data-testid="stBaseButton-pillsActive"] p, button[data-testid="stBaseButt
   [class*="st-key-bg"] .stButton > button {padding: 12px 34px 12px 12px; font-size: 15px;}
   [class*="st-key-rc_"] label[data-baseweb="radio"] {padding: 14px 12px; min-height: 96px;}
 }
-/* 로고 = 홈 버튼, 라디오 카드(버전에 따라 구조가 달라도 잡히도록) */
-.st-key-brand {position: relative; cursor: pointer;}
-.st-key-brand [data-testid="stElementContainer"]:has(.stButton), .st-key-brand .element-container:has(.stButton) {
-  position: absolute; inset: 0; margin: 0; z-index: 3;}
-.st-key-brand .stButton, .st-key-brand .stButton > button {width: 100%; height: 100%; min-height: 0;}
-.st-key-brand .stButton > button {opacity: 0; cursor: pointer; padding: 0; border: 0;}
+/* 라디오 카드(버전에 따라 구조가 달라도 잡히도록) */
 [class*="st-key-rc_"] [role="radiogroup"] > label {background: #fff; border: 1px solid #E5E7E1; border-radius: 18px;
   padding: 16px; margin: 0; align-items: flex-start; min-height: 104px; width: 100%; position: relative;}
 [class*="st-key-rc_"] [role="radiogroup"] > label > div:first-child,
@@ -2102,10 +2098,8 @@ def page_about():
 # ─────────────────────────────────────────────────────────────
 with st.container(key="topnav"):
     _a, _b = st.columns([1, 1.5], vertical_alignment="center")
-    with _a, st.container(key="brand"):                              # 로고 위에 투명 버튼을 덮어 누르면 홈으로
-        st.markdown('<div class="brand"><div class="logo">🌴</div><div class="nm"><small>JEJU SMART TRAVEL 2.0</small>'
-                    '제주 숨은 여행지 찾기</div></div>', unsafe_allow_html=True)
-        st.button("홈으로", key="brand_home", on_click=go, args=("홈",), help="처음 화면으로")
+    _a.markdown('<a class="brand" href="./" target="_self" title="처음 화면으로"><div class="logo">🌴</div>'   # 로고를 누르면 홈
+                '<div class="nm"><small>JEJU SMART TRAVEL 2.0</small>제주 숨은 여행지 찾기</div></a>', unsafe_allow_html=True)
     _b.radio("메뉴", MENU, key="menu", horizontal=True, label_visibility="collapsed")
 PAGES = {"홈": page_home, "관광지 추천": page_recommend, "서비스 소개 및 평가": page_about}
 PAGES[st.session_state["menu"]]()
