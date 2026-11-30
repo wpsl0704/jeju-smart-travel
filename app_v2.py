@@ -242,6 +242,7 @@ html, body, p, li, label, input, textarea, select, button, h1, h2, h3, h4, h5, h
 .card .meta .warn {color: #B45309; font-weight: 600;}
 .facts {display: grid; grid-template-columns: 78px 1fr; gap: 5px 10px; font-size: 14.5px; color: #1F2937;}
 .facts .k {color: #6B7280;}
+.facts .links a {color: #087F8C; font-weight: 600; text-decoration: none;}
 .why {font-size: 14px; color: #374151; margin-top: 12px; padding-top: 10px; border-top: 1px solid #F0F0F0; line-height: 1.6;}
 .why ul {margin: 4px 0 0 0; padding-left: 18px;}
 .note {font-size: 13px; color: #6B7280;}
@@ -502,25 +503,59 @@ def reasons(row, poi, info, kind, sel_acts, proba, classes):
     return out or [f"출발지에서 자동차로 {row['자동차거리_km']:.1f}km로 가까움"]
 
 
+NO_INFO = "정보 없음 · 방문 전 확인"
+
+
+def short(t, n=48):
+    t = re.sub(r"\s+", " ", str(t)).strip()
+    return t[:n] + ("…" if len(t) > n else "")
+
+
 def fee_text(row):
+    """입장료: 무료 → 일행 예상 금액 → 성인 요금 → 원문 → 정보 없음 (모르는 금액을 무료로 보지 않는다)"""
     if row.get("무료입장") == "무료":
-        return "무료(확인)"
+        return "무료"
     if pd.notna(row.get("예상입장료")) and row.get("예상입장료") is not None:
         return f"일행 {won(row['예상입장료'])} · {row['요금상태']}"
-    st_ = str(row.get("요금상태") or "")
     adult = row.get("요금_성인")
     if pd.notna(adult) and adult:
-        return f"성인 {won(adult)} · {st_}"
-    return st_ or "미확인"
+        return f"성인 {won(adult)}"
+    raw = known(row.get("입장료_원문"))
+    return f"{short(raw)} · 방문 전 확인" if raw else NO_INFO
 
 
 def hours_text(row, timed=True):
+    """운영시간: 원문 + 판정. 원문이 없으면 '정보 없음'(같은 말을 두 번 쓰지 않는다)"""
     raw = known(row.get("운영시간_원문"))
     judge = row.get("운영판정")
-    j = "" if judge in (None, "판단 안 함") else f" ({judge})"
-    if judge == "운영" and not timed:                       # 시각을 넣지 않으면 휴무일만 판단한다
-        j = " (방문일 휴무 아님)"
-    return (raw[:60] + ("…" if len(raw) > 60 else "") if raw else "미확인") + j
+    if not raw:
+        return NO_INFO
+    if judge == "운영":
+        j = " (방문일 휴무 아님)" if not timed else " (운영 중)"
+    elif judge == "미확인":
+        j = " · 방문 전 확인"
+    else:
+        j = ""
+    return short(raw, 60) + j
+
+
+def info_missing(row):
+    return NO_INFO in (fee_text(row), hours_text(row)) or row.get("운영판정") == "미확인"
+
+
+def contact_html(row):
+    """정보가 부족한 곳: 전화·홈페이지·지도 링크(있는 것만)"""
+    from urllib.parse import quote
+    out = []
+    tel = known(row.get("전화번호"))
+    if tel:
+        num = re.sub(r"[^0-9+]", "", tel.split(",")[0].split("/")[0])
+        out.append(f'<a href="tel:{esc(num)}">{esc(short(tel, 20))}</a>' if num else esc(short(tel, 20)))
+    home = url_of(row.get("홈페이지"))
+    if home:
+        out.append(f'<a href="{esc(home)}" target="_blank" rel="noopener">홈페이지 ↗</a>')
+    out.append(f'<a href="https://map.naver.com/p/search/{quote("제주 " + str(row["hubTatsNm"]))}" target="_blank" rel="noopener">네이버 지도 ↗</a>')
+    return " · ".join(out)
 
 
 def last_entry(row):
@@ -564,6 +599,8 @@ def card_html(row, poi, why, live=None, timed=True, wx=None):
         facts.append(("도착 예정", row["도착예정"]))
     facts.append(("날씨", weather_text(row, wx)))
     fx = "".join(f'<div class="k">{esc(k)}</div><div>{esc(v)}</div>' for k, v in facts)
+    if info_missing(row):                                     # 운영시간·입장료를 모르면 바로 확인할 곳을 붙인다
+        fx += f'<div class="k">확인하기</div><div class="links">{contact_html(row)}</div>'
     li = "".join(f"<li>{esc(w)}</li>" for w in why)
     return (f'<div class="card"><div class="photo">{photo}</div><div class="body">'
             f'<div class="top"><div class="rank">{int(row["추천순위"])}</div><div class="name">{esc(row["hubTatsNm"])}</div></div>'
