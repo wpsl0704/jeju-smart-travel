@@ -836,7 +836,7 @@ def page_home():
 
 
 def page_basic():
-    st.markdown("가깝고 관광수요가 상대적으로 적은 대체 여행지를 추천합니다. 기존 공모전 서비스(app_test.py)와 같은 방식입니다.")
+    st.markdown("가깝고 관광수요가 상대적으로 적은 대체 여행지를 추천합니다.")
     B = load_basic()
     if B["missing"]:
         st.error("기본 추천에 필요한 파일이 없습니다: " + ", ".join(B["missing"]))
