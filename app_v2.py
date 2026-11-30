@@ -153,16 +153,41 @@ def load_basic():
 # ─────────────────────────────────────────────────────────────
 # 2. API (추천 버튼을 누른 뒤에만 호출) — 짧은 보관 시간, 실패와 '없음'을 구분
 # ─────────────────────────────────────────────────────────────
+class _ApiFail(Exception):
+    """조회 실패 — 캐시에 남기지 않으려고 예외로 돌려보낸다(Streamlit은 예외를 캐시하지 않음)"""
+
+
 @st.cache_data(ttl=rc.RC_APP_TTL["특보"], show_spinner=False)
+def _kma_ok():
+    r = rc.rc_kma_get(secret("TOUR_API_KEY"))
+    if r["상태"] != "성공":
+        raise _ApiFail(r["오류"])
+    return r
+
+
 def kma_cached():
-    """기상청 특보 현황(10분 보관). 인증키가 없으면 '조회 실패(인증키 없음)'."""
-    return rc.rc_kma_get(secret("TOUR_API_KEY"))
+    """기상청 특보 현황(성공 결과만 10분 보관). 실패하면 다음 추천 때 다시 조회한다."""
+    try:
+        return _kma_ok()
+    except _ApiFail as e:
+        return {"상태": "실패", "item": None, "조회시각": rc.rc_now().isoformat(timespec="seconds"), "오류": str(e)}
 
 
 @st.cache_data(ttl=rc.RC_APP_TTL["예보"], show_spinner=False)
+def _forecast_ok(coords):
+    r = rc.rc_wx_fetch_many(list(coords))
+    if not r or r[0]["상태"] != "성공":
+        raise _ApiFail(r[0]["오류"] if r else "응답 없음")
+    return r
+
+
 def forecast_many_cached(coords):
-    """Open-Meteo 시간별 예보(30분 보관). 출발지와 후보 관광지 좌표를 한 번의 요청으로 받는다."""
-    return rc.rc_wx_fetch_many(list(coords))
+    """Open-Meteo 시간별 예보(성공 결과만 30분 보관). 출발지와 후보 관광지 좌표를 한 번의 요청으로 받는다."""
+    try:
+        return _forecast_ok(coords)
+    except _ApiFail as e:
+        now = rc.rc_now().isoformat(timespec="seconds")
+        return [{"상태": "실패", "hourly": None, "조회시각": now, "오류": str(e)} for _ in coords]
 
 
 @st.cache_data(ttl=600, show_spinner=False)
@@ -202,6 +227,9 @@ st.markdown("""
 .card .photo {flex: 0 0 34%; min-height: 190px; background: linear-gradient(135deg, #CFF1EC, #9ADBD2);
               display: flex; align-items: center; justify-content: center; font-size: 54px;}
 .card .photo img {width: 100%; height: 100%; object-fit: cover; display: block;}
+.card .nophoto {text-align: center; font-size: 14px; color: #24504B; line-height: 1.7;}
+.card .nophoto .ic {font-size: 46px;}
+.card .nophoto a {color: #087F8C; font-weight: 700; text-decoration: none;}
 .card .body {padding: 16px 18px; flex: 1;}
 .card .rank {display: inline-block; background: #087F8C; color: #FFFFFF; border-radius: 999px;
              padding: 2px 11px; font-size: 13px; font-weight: 700;}
@@ -275,71 +303,77 @@ def parse_ages(text):
     return out
 
 
+WX_AUTO = "자동(방문일 예보 + 기상청 특보)"
+
+
 def common_inputs(p, D, origins):
-    """여행 상황 필터 입력(모델 입력이 아님). p: 위젯 key 앞글자"""
+    """여행 상황 입력(모델 입력이 아님). 출발지·날짜만 밖에 두고 나머지는 '세부 조건'에 접어 둔다. p: 위젯 key 앞글자"""
     c37 = D["conf37"]
     today = rc.rc_today()
     c = {}
-    st.markdown("**📅 방문 일정**")
+    st.markdown("**📍 어디로, 언제 가시나요?**")
     a, b = st.columns(2)
     names = sorted(origins.index)
-    c["origin"] = a.selectbox("출발 관광지(가려던 곳)", names,
+    c["origin"] = a.selectbox("출발 관광지(원래 가려던 곳)", names,
                               index=names.index("함덕해수욕장") if "함덕해수욕장" in names else 0, key=p + "origin")
     c["date"] = b.date_input("방문 예정 날짜", value=today, min_value=today, max_value=today + dt.timedelta(days=365),
                              key=p + "date")
-    a, b = st.columns(2)
-    c["time_mode"] = a.radio("시각 기준", ["입력 안 함", "출발 예정 시각", "방문 예정 시각"], horizontal=True, key=p + "tmode",
-                             help="출발 시각을 넣으면 출발지별 자동차 이동 시간을 더해 도착 예정 시각으로 운영 여부를 판단합니다.")
-    c["time"] = b.time_input("시각", value=dt.time(10, 0), step=600, key=p + "time")
-    a, b = st.columns(2)
-    c["max_km"] = a.selectbox("최대 자동차 이동거리", ["제한 없음(분석한 후보 반경 안)", "5km 이내", "10km 이내"], key=p + "km",
-                              help="분석에서 정한 후보(출발지 반경 10~15km)를 넘어서 새 관광지를 추가하지 않습니다.")
-    with b:
-        c["open_only"] = st.checkbox("운영 중으로 확인된 곳만 추천", value=False, key=p + "open",
-                                     help="방문 날짜·시각에 운영 여부를 확인하지 못한 곳도 뺍니다.")
-        c["unverified_out"] = st.checkbox("운영 상태를 확인하지 못한 시설 제외(권장)", value=True, key=p + "unv")
-        c["resv_out"] = st.checkbox("사전 예약이 필요한 시설 제외", value=False, key=p + "resv")
+    st.caption("날씨는 방문일 예보와 기상청 특보로 자동 반영합니다. 아래 세부 조건은 필요할 때만 고르세요.")
+    with st.expander("⚙️ 세부 조건(선택) — 시각·거리·동반자·편의시설·입장료·반려동물·날씨 가정"):
+        st.markdown("**🕘 시각과 거리**")
+        a, b = st.columns(2)
+        c["time_mode"] = a.radio("시각 기준", ["입력 안 함", "출발 예정 시각", "방문 예정 시각"], horizontal=True, key=p + "tmode",
+                                 help="출발 시각을 넣으면 출발지별 자동차 이동 시간을 더해 도착 예정 시각으로 운영 여부를 판단합니다.")
+        c["time"] = b.time_input("시각", value=dt.time(10, 0), step=600, key=p + "time")
+        a, b = st.columns(2)
+        c["max_km"] = a.selectbox("최대 자동차 이동거리", ["제한 없음(분석한 후보 반경 안)", "5km 이내", "10km 이내"], key=p + "km",
+                                  help="분석에서 정한 후보(출발지 반경 10~15km)를 넘어서 새 관광지를 추가하지 않습니다.")
+        with b:
+            c["open_only"] = st.checkbox("운영 중으로 확인된 곳만 추천", value=False, key=p + "open",
+                                         help="방문 날짜·시각에 운영 여부를 확인하지 못한 곳도 뺍니다.")
+            c["unverified_out"] = st.checkbox("운영 상태를 확인하지 못한 시설 제외(권장)", value=True, key=p + "unv")
+            c["resv_out"] = st.checkbox("사전 예약이 필요한 시설 제외", value=False, key=p + "resv")
 
-    st.markdown("**🌦️ 날씨**")
-    a, b = st.columns(2)
-    c["wx_mode"] = a.radio("날씨 반영 방식", ["방문일 예보 자동 반영", "날씨 직접 선택", "반영 안 함"], key=p + "wxm",
-                           help="예보는 오늘부터 16일 이내만 조회합니다. 범위 밖이면 '날씨 미확인'으로 두고 맑음으로 가정하지 않습니다.")
-    c["wx_preset"] = b.selectbox("직접 선택할 날씨(가정)", list(rc.RC_WX_PRESETS), key=p + "wxp")
-    c["kma"] = b.checkbox("기상청 기상특보 반영", value=True, key=p + "kma")
+        st.markdown("**👨‍👩‍👧 동반자와 활동 강도**")
+        a, b = st.columns(2)
+        c["companions"] = a.multiselect("함께하는 분(복수 선택)", rc.RC_COMPANIONS, key=p + "comp",
+                                        help="어르신을 골라도 활동적인 곳을 무조건 빼지 않습니다. 원하는 활동 강도를 함께 골라 주세요.")
+        c["user_age"] = b.text_input("본인 나이(선택)", key=p + "uage", placeholder="예: 42",
+                                     help="입장료 계산과 이용 연령 확인에만 씁니다. 저장하지 않습니다.")
+        c["comp_ages"] = a.text_input("동반자 나이(선택, 쉼표로 구분)", key=p + "cages", placeholder="예: 40, 8, 5",
+                                      help="입장료 계산과 이용 연령 확인에만 씁니다. 저장하지 않습니다.")
+        c["intensity"] = b.radio("희망 활동 강도", list(INTENSITY), key=p + "int")
+        c["int_req"] = b.checkbox("활동 강도를 필수 조건으로 적용", value=False, key=p + "intreq",
+                                  help="필수로 하면 활동 강도가 확인되지 않은 곳도 뺍니다(후보가 크게 줄 수 있음).")
 
-    st.markdown("**👨‍👩‍👧 동반자와 활동 강도**")
-    a, b = st.columns(2)
-    c["companions"] = a.multiselect("함께하는 분(복수 선택)", rc.RC_COMPANIONS, key=p + "comp",
-                                    help="어르신을 골라도 활동적인 곳을 무조건 빼지 않습니다. 원하는 활동 강도를 함께 골라 주세요.")
-    c["user_age"] = b.text_input("본인 나이(선택)", key=p + "uage", placeholder="예: 42")
-    c["comp_ages"] = a.text_input("동반자 나이(선택, 쉼표로 구분)", key=p + "cages", placeholder="예: 40, 8, 5",
-                                  help="입장료 계산과 이용 연령 확인에만 씁니다. 저장하지 않습니다.")
-    c["intensity"] = b.radio("희망 활동 강도", list(INTENSITY), key=p + "int")
-    c["int_req"] = b.checkbox("활동 강도를 필수 조건으로 적용", value=False, key=p + "intreq",
-                              help="필수로 하면 활동 강도가 확인되지 않은 곳도 뺍니다(후보가 크게 줄 수 있음).")
+        st.markdown("**♿ 편의시설**")
+        opts = [o for o in rc.rc_extra_options(c37) if o != "무료 입장"]   # 무료 입장은 입장료에서 고른다
+        a, b = st.columns(2)
+        c["amen"] = a.multiselect("원하는 편의시설", opts, key=p + "amen")
+        c["amen_kind"] = b.radio("편의시설 적용", ["우선 추천", "반드시 확인된 곳만"], horizontal=True, key=p + "amk",
+                                 help="'반드시'를 고르면 정보가 미확인인 곳은 충족하지 않은 것으로 보고 뺍니다.")
 
-    st.markdown("**♿ 편의시설**")
-    opts = list(rc.rc_extra_options(c37))
-    opts = [o for o in opts if o != "무료 입장"]               # 무료 입장은 예산 설정에서 고른다
-    a, b = st.columns(2)
-    c["amen"] = a.multiselect("원하는 편의시설", opts, key=p + "amen")
-    c["amen_kind"] = b.radio("편의시설 적용", ["우선 추천", "반드시 확인된 곳만"], horizontal=True, key=p + "amk",
-                             help="'반드시'를 고르면 정보가 미확인인 곳은 충족하지 않은 것으로 보고 뺍니다.")
+        st.markdown("**💳 입장료**")
+        a, b = st.columns(2)
+        c["budget"] = a.radio("예산 설정", ["제한 없음", "무료 관광지만", "일행 전체 입장료", "1인 평균 입장료", "개인별 최대 입장료"],
+                              key=p + "bud")
+        c["budget_won"] = b.number_input("예산 금액(원)", min_value=0, max_value=1_000_000, value=30000, step=1000, key=p + "bwon")
+        b.caption("예산을 쓰려면 본인 나이와 동반자 나이를 모두 입력해야 실제 일행 기준으로 계산합니다.")
 
-    st.markdown("**💳 입장료 예산**")
-    a, b = st.columns(2)
-    c["budget"] = a.radio("예산 설정", ["제한 없음", "무료 관광지만", "일행 전체 입장료", "1인 평균 입장료", "개인별 최대 입장료"],
-                          key=p + "bud")
-    c["budget_won"] = b.number_input("예산 금액(원)", min_value=0, max_value=1_000_000, value=30000, step=1000, key=p + "bwon")
-    b.caption("예산을 쓰려면 본인 나이와 동반자 나이를 모두 입력해야 실제 일행 기준으로 계산합니다.")
-
-    with st.expander("🐾 반려동물 정보 (함께하는 분에 '반려동물'을 고른 경우에만 사용)"):
+        st.markdown("**🐾 반려동물** (함께하는 분에 '반려동물'을 고른 경우에만 사용)")
         a, b = st.columns(2)
         c["pet_kind"] = a.selectbox("종류", ["미입력", "개", "고양이", "기타"], key=p + "pk")
         c["pet_kg"] = b.number_input("몸무게(kg, 0이면 미입력)", min_value=0.0, max_value=100.0, value=0.0, step=0.5, key=p + "pkg")
         c["pet_size"] = a.selectbox("크기", ["미입력", "소형", "중형", "대형"], key=p + "psz")
         c["pet_cage"] = b.selectbox("이동장(케이지) 준비", ["미입력", "준비함", "준비 안 함"], key=p + "pcg")
         c["pet_fierce"] = a.selectbox("맹견 해당 여부", ["미입력", "해당 안 함", "해당"], key=p + "pfi")
+
+        st.markdown("**🌦️ 날씨 가정**")
+        wx = st.selectbox("날씨", [WX_AUTO] + [f"가정: {k}" for k in rc.RC_WX_PRESETS], key=p + "wx",
+                          help="16일보다 먼 날짜는 예보가 없어 '날씨 미확인'으로 둡니다. 그런 날 비가 오면 어디로 갈지 미리 보고 싶을 때 날씨를 가정해 보세요.")
+    c["wx_mode"] = "방문일 예보 자동 반영" if wx == WX_AUTO else "날씨 직접 선택"
+    c["wx_preset"] = wx.replace("가정: ", "") if wx != WX_AUTO else None
+    c["kma"] = True
     return c
 
 
@@ -444,7 +478,7 @@ def reasons(row, poi, info, kind, sel_acts, proba, classes):
         pr = dict(zip(classes, proba))
         best = max(acts, key=lambda a: pr.get(a, 0)) if acts else None
         if best and pr.get(best, 0) >= sorted(pr.values())[-3]:
-            out.append(f"예상 선호 확률이 높은 '{best}' 유형(예측 확률 {pr[best]:.0%})")
+            out.append(f"나와 비슷한 여행자가 좋아한 '{best}' 활동({pr[best]:.0%})")
     if kind == "act":
         hit = [a for a in acts if a in sel_acts]
         if hit:
@@ -511,7 +545,13 @@ def card_html(row, poi, why, live=None, timed=True, wx=None):
     img = known(row.get("사진URL")) or known(row.get("사진URL_작은"))
     img = re.sub(r"^http://", "https://", img)                # https 페이지에서 이미지가 막히지 않도록
     icon = ACT_ICON.get(row.get("주활동"), "🌴")
-    photo = f'<img src="{esc(img)}" alt="{esc(row["hubTatsNm"])} 사진" loading="lazy">' if img else icon
+    from urllib.parse import quote
+    if img:
+        photo = f'<img src="{esc(img)}" alt="{esc(row["hubTatsNm"])} 사진" loading="lazy">'
+    else:                                                     # 사진이 없으면 지어내지 않고 지도 검색으로 안내
+        q = quote(f"제주 {row['hubTatsNm']}")
+        photo = (f'<div class="nophoto"><div class="ic">{icon}</div><div>등록된 사진이 없어요</div>'
+                 f'<a href="https://map.naver.com/p/search/{q}" target="_blank" rel="noopener">네이버 지도에서 사진 보기 ↗</a></div>')
     acts = " · ".join(a for a in [row.get("주활동"), row.get("보조활동")] if isinstance(a, str))
     io = show(poi.get("실내외"))
     t = f"약 {row['자동차시간_분']:.0f}분(분석 기준)"
