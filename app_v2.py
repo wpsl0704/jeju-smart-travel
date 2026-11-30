@@ -509,6 +509,34 @@ button[data-testid="stBaseButton-pillsActive"] p, button[data-testid="stBaseButt
   [class*="st-key-bg"] .stButton > button {padding: 12px 34px 12px 12px; font-size: 15px;}
   [class*="st-key-rc_"] label[data-baseweb="radio"] {padding: 14px 12px; min-height: 96px;}
 }
+/* 로고 = 홈 버튼, 라디오 카드(버전에 따라 구조가 달라도 잡히도록) */
+.st-key-brand {position: relative; cursor: pointer;}
+.st-key-brand [data-testid="stElementContainer"]:has(.stButton), .st-key-brand .element-container:has(.stButton) {
+  position: absolute; inset: 0; margin: 0; z-index: 3;}
+.st-key-brand .stButton, .st-key-brand .stButton > button {width: 100%; height: 100%; min-height: 0;}
+.st-key-brand .stButton > button {opacity: 0; cursor: pointer; padding: 0; border: 0;}
+[class*="st-key-rc_"] [role="radiogroup"] > label {background: #fff; border: 1px solid #E5E7E1; border-radius: 18px;
+  padding: 16px; margin: 0; align-items: flex-start; min-height: 104px; width: 100%; position: relative;}
+[class*="st-key-rc_"] [role="radiogroup"] > label > div:first-child,
+.st-key-modepick [role="radiogroup"] > label > div:first-child,
+.st-key-topnav [role="radiogroup"] > label > div:first-child,
+.st-key-fbpick [role="radiogroup"] > label > div:first-child {display: none;}
+[class*="st-key-rc_"] [role="radiogroup"] > label:has(input:checked) {background: var(--jt-l); border-color: var(--jt);
+  box-shadow: inset 0 0 0 1.5px var(--jt);}
+[class*="st-key-rc_"] [role="radiogroup"] > label:has(input:checked)::after {content: "✓"; position: absolute; right: 12px; top: 12px;
+  width: 22px; height: 22px; border-radius: 50%; background: var(--jt); color: #fff; font-size: 13px; font-weight: 800;
+  display: flex; align-items: center; justify-content: center;}
+[class*="st-key-rc_"] [role="radiogroup"] > label p {font-size: 16px; font-weight: 700; color: var(--ink);}
+[class*="st-key-rc_"] [role="radiogroup"] > label:has(input:checked) p {color: var(--jt-d);}
+.st-key-modepick [role="radiogroup"] > label, .st-key-topnav [role="radiogroup"] > label, .st-key-fbpick [role="radiogroup"] > label {
+  background: #fff; border: 1px solid var(--line); border-radius: 999px; padding: 8px 15px; margin: 0;}
+.st-key-modepick [role="radiogroup"] > label:has(input:checked), .st-key-topnav [role="radiogroup"] > label:has(input:checked) {
+  background: var(--jt); border-color: var(--jt);}
+.st-key-modepick [role="radiogroup"] > label:has(input:checked) p, .st-key-topnav [role="radiogroup"] > label:has(input:checked) p {color: #fff;}
+.st-key-fbpick [role="radiogroup"] > label:has(input:checked) {background: var(--jt-l); border-color: var(--jt);}
+button[kind="pillsActive"], button[kind="segmented_controlActive"] {background: var(--jt-l) !important; border-color: var(--jt) !important;
+  box-shadow: inset 0 0 0 1px var(--jt);}
+button[kind="pillsActive"] p, button[kind="segmented_controlActive"] p {color: var(--jt-d); font-weight: 800;}
 </style>
 """, unsafe_allow_html=True)
 
@@ -660,7 +688,7 @@ def render_where(p, origins):
     today = rc.rc_today()
     a, b = st.columns([1.3, 1])
     with a:
-        q("원래 어디를 가려고 하셨나요?", hint="그 근처에서 덜 붐비는 곳을 찾아 드려요.")
+        q("어디에서 출발하세요?", hint="원래 가려던 관광지나, 지금 계신 곳(숙소·회의장)에서 가까운 관광지를 골라 주세요.")
         st.selectbox("출발 관광지(원래 가려던 곳)", sorted(origins.index), key=p + "origin", label_visibility="collapsed")
     with b:
         q("언제 방문하세요?", hint="방문일 날씨와 운영 여부를 함께 확인해요.")
@@ -910,7 +938,7 @@ def contact_html(row):
     home = url_of(row.get("홈페이지"))
     if home:
         out.append(f'<a href="{esc(home)}" target="_blank" rel="noopener">홈페이지 ↗</a>')
-    out.append(f'<a href="https://map.naver.com/p/search/{quote("제주 " + str(row["hubTatsNm"]))}" target="_blank" rel="noopener">네이버 지도 ↗</a>')
+    out.append(f'<a href="{naver_url(row["hubTatsNm"])}" target="_blank" rel="noopener">네이버 지도 ↗</a>')
     return " · ".join(out)
 
 
@@ -932,8 +960,15 @@ def weather_text(row, sm):
     return lab + ("" if row.get("날씨근거") != "출발지 예보" or lab == "날씨 미확인" else " (출발지 기준)")
 
 
+def naver_query(name):
+    """네이버 지도 검색어: '런닝맨/제주점' → '런닝맨 제주점'(이름에 제주가 없을 때만 앞에 '제주')"""
+    n = re.sub(r"\s+", " ", re.sub(r"[/·]", " ", str(name))).strip()
+    return n if "제주" in n else f"제주 {n}"
+
+
 def naver_url(name):
-    return f"https://map.naver.com/p/search/{quote('제주 ' + str(name))}"
+    """네이버 지도 검색 링크. '/'·'&'도 모두 인코딩해야 검색어가 잘리지 않는다."""
+    return f"https://map.naver.com/p/search/{quote(naver_query(name), safe='')}"
 
 
 def op_chip(row, timed=True):
@@ -1508,7 +1543,7 @@ ML_STEPS = ["언제·어디로", "누구와", "이동수단", "여행 스타일"
 ML_KEYS = {"인원구간": "m_n", "동반": "m_with", "여행목적": "m_purp", "선택요인": "m_why", "체류구간": "m_stay",
            "주교통": "m_trans", "연령대": "m_age", "성별": "m_sex"}
 ML_REQ = {1: ["체류구간"], 2: ["동반", "인원구간"], 3: ["주교통"], 4: ["여행목적", "선택요인"], 5: ["연령대", "성별"]}
-ML_TITLE = {1: ("언제, 어디로 떠나시나요?", "원래 가려던 관광지와 방문 날짜를 골라 주세요. 그 근처에서 덜 붐비는 곳을 찾아 드려요."),
+ML_TITLE = {1: ("언제, 어디로 떠나시나요?", "출발할 곳과 방문 날짜를 골라 주세요. 그 근처에서 덜 붐비는 곳을 찾아 드려요."),
             2: ("누구와 함께 떠나시나요?", "함께하는 사람을 모두 골라 주세요."),
             3: ("어떻게 이동하시나요?", "주로 이용할 이동수단을 골라 주세요."),
             4: ("어떤 여행을 좋아하시나요?", "이번 여행의 목적과 제주를 고른 이유를 알려 주세요."),
@@ -1532,7 +1567,7 @@ ML_META = {
     "전세버스": (":material/airport_shuttle:", "전세버스", "단체로 함께 움직여요"),
     "기타교통": (":material/pedal_bike:", "기타", "자전거·도보 등 그 밖의 방법"),
     "휴가·순수여행": (":material/beach_access:", "휴가·여행", "쉬고 즐기러 왔어요"),
-    "비즈니스·교육": (":material/business_center:", "출장·교육", "일정 사이에 짬을 내요"),
+    "비즈니스·교육": (":material/business_center:", "출장·교육", "업무·출장·교육 목적이에요"),
     "기타여행": (":material/more_horiz:", "기타", "그 밖의 목적이에요"),
     "자연경관": (":material/landscape:", "자연경관", ""), "휴양·휴식": (":material/spa:", "휴양·휴식", ""),
     "음식·미식": (":material/restaurant:", "음식·미식", ""), "비용·편의": (":material/savings:", "비용·편의", ""),
@@ -1561,7 +1596,10 @@ def _pick(key, value, multi):
     ss = st.session_state
     if multi:
         cur = list(ss.get(key) or [])
-        cur.remove(value) if value in cur else cur.append(value)
+        if value in cur:
+            cur.remove(value)
+        else:
+            cur.append(value)
         ss[key] = cur
     else:
         ss[key] = value
@@ -1802,7 +1840,10 @@ def page_recommend():
     if miss:
         st.error("개인 맞춤 추천에 필요한 파일이 없습니다: " + ", ".join(miss))
         return
-    page_ml() if mode == "여행 취향 맞춤 추천" else page_act()
+    if mode == "여행 취향 맞춤 추천":           # 식(a if b else c)으로 쓰면 Streamlit이 반환값 None을 화면에 쓴다
+        page_ml()
+    else:
+        page_act()
 
 
 def load_summary():
@@ -2061,8 +2102,10 @@ def page_about():
 # ─────────────────────────────────────────────────────────────
 with st.container(key="topnav"):
     _a, _b = st.columns([1, 1.5], vertical_alignment="center")
-    _a.markdown('<div class="brand"><div class="logo">🌴</div><div class="nm"><small>JEJU SMART TRAVEL 2.0</small>'
-                '제주 숨은 여행지 찾기</div></div>', unsafe_allow_html=True)
+    with _a, st.container(key="brand"):                              # 로고 위에 투명 버튼을 덮어 누르면 홈으로
+        st.markdown('<div class="brand"><div class="logo">🌴</div><div class="nm"><small>JEJU SMART TRAVEL 2.0</small>'
+                    '제주 숨은 여행지 찾기</div></div>', unsafe_allow_html=True)
+        st.button("홈으로", key="brand_home", on_click=go, args=("홈",), help="처음 화면으로")
     _b.radio("메뉴", MENU, key="menu", horizontal=True, label_visibility="collapsed")
 PAGES = {"홈": page_home, "관광지 추천": page_recommend, "서비스 소개 및 평가": page_about}
 PAGES[st.session_state["menu"]]()
