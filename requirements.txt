@@ -9,3 +9,5 @@ scikit-learn==1.6.1
 joblib
 holidays
 tzdata
+gspread
+google-auth
