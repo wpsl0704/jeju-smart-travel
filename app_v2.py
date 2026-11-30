@@ -243,6 +243,9 @@ html, body, p, li, label, input, textarea, select, button, h1, h2, h3, h4, h5, h
 .facts {display: grid; grid-template-columns: 78px 1fr; gap: 5px 10px; font-size: 14.5px; color: #1F2937;}
 .facts .k {color: #6B7280;}
 .facts .links a {color: #087F8C; font-weight: 600; text-decoration: none;}
+.fb {border-bottom: 1px solid rgba(128,128,128,.25); padding: 12px 2px; font-size: 14.5px; line-height: 1.6;}
+.fb .fbh {margin-bottom: 2px;} .fb .star {color: #F59E0B; margin-left: 6px; letter-spacing: 1px;}
+.fb .d {opacity: .6; font-size: 12.5px; margin-left: 8px;}
 .why {font-size: 14px; color: #374151; margin-top: 12px; padding-top: 10px; border-top: 1px solid #F0F0F0; line-height: 1.6;}
 .why ul {margin: 4px 0 0 0; padding-left: 18px;}
 .note {font-size: 13px; color: #6B7280;}
@@ -1049,6 +1052,104 @@ def load_summary():
     return json.load(open(p, encoding="utf-8")) if p.exists() else None
 
 
+# ─────────────────────────────────────────────────────────────
+# 평가(의견) — 구글 스프레드시트에 저장. Secrets: GCP_SERVICE_ACCOUNT_JSON, FEEDBACK_SHEET_ID
+#   시트 열: 작성시각 | 닉네임 | 만족도 | 방문의향 | 사용방식 | 의견 | 공개(Y/N) — 관리자가 '공개'를 N으로 바꾸거나 행을 지우면 숨김
+# ─────────────────────────────────────────────────────────────
+FB_COLS = ["작성시각", "닉네임", "만족도", "방문의향", "사용방식", "의견", "공개"]
+FB_SAT = ["매우 불만족", "불만족", "보통", "만족", "매우 만족"]
+FB_VISIT = ["전혀 없음", "없음", "보통", "있음", "매우 있음"]
+
+
+def fb_ready():
+    return bool(secret("GCP_SERVICE_ACCOUNT_JSON") and secret("FEEDBACK_SHEET_ID"))
+
+
+@st.cache_resource(show_spinner=False)
+def fb_sheet():
+    """구글 시트 첫 번째 탭(서비스 계정 인증). 머리글이 없으면 만든다."""
+    import gspread
+    from google.oauth2.service_account import Credentials
+    info = json.loads(secret("GCP_SERVICE_ACCOUNT_JSON"))
+    creds = Credentials.from_service_account_info(info, scopes=["https://www.googleapis.com/auth/spreadsheets"])
+    ws = gspread.authorize(creds).open_by_key(secret("FEEDBACK_SHEET_ID")).sheet1
+    if ws.row_values(1)[:len(FB_COLS)] != FB_COLS:
+        if not ws.row_values(1):
+            ws.append_row(FB_COLS)
+    return ws
+
+
+@st.cache_data(ttl=60, show_spinner=False)
+def fb_rows():
+    """공개(Y) 의견만, 최신순 (1분 보관)"""
+    vals = fb_sheet().get_all_values()
+    if len(vals) <= 1:
+        return pd.DataFrame(columns=FB_COLS)
+    df = pd.DataFrame([r + [""] * (len(FB_COLS) - len(r)) for r in vals[1:]], columns=vals[0][:len(FB_COLS)] + FB_COLS[len(vals[0]):])
+    df = df[df["공개"].str.upper().ne("N")]
+    return df.iloc[::-1].reset_index(drop=True)
+
+
+def fb_clean(t, n):
+    """개인정보로 보이는 부분(전화번호·이메일) 가리기, 길이 제한"""
+    t = re.sub(r"\s+", " ", str(t or "")).strip()[:n]
+    t = re.sub(r"0\d{1,2}[-. ]?\d{3,4}[-. ]?\d{4}", "(개인정보 가림)", t)
+    t = re.sub(r"[\w.+-]+@[\w-]+\.[\w.]+", "(개인정보 가림)", t)
+    return t
+
+
+def page_feedback():
+    st.markdown("**추천은 어떠셨나요?** 남겨 주신 의견은 서비스 개선에 쓰이며, 아래 목록에 다른 이용자에게도 공개됩니다.")
+    if not fb_ready():
+        st.info("의견 저장소가 아직 연결되지 않았습니다. 관리자가 연결하면 의견을 남길 수 있습니다.")
+        return
+    with st.form("feedback", clear_on_submit=True):
+        a, b = st.columns(2)
+        sat = a.radio("추천 결과 만족도", FB_SAT, index=3, horizontal=False)
+        visit = b.radio("추천받은 곳에 가 볼 의향", FB_VISIT, index=3, horizontal=False)
+        used = st.multiselect("사용한 추천 방식", MODES)
+        nick = st.text_input("닉네임(선택)", max_chars=20, placeholder="비워 두면 '여행자'")
+        txt = st.text_area("한 줄 의견(선택) — 이름·연락처 등 개인정보는 적지 마세요", max_chars=300)
+        ok = st.form_submit_button("의견 남기기", type="primary")
+    if ok:
+        last = st.session_state.get("fb_last", 0.0)
+        if time.time() - last < 60:
+            st.warning("의견은 1분에 한 번만 남길 수 있어요.")
+        else:
+            row = [rc.rc_now().strftime("%Y-%m-%d %H:%M"), fb_clean(nick, 20) or "여행자", str(FB_SAT.index(sat) + 1),
+                   str(FB_VISIT.index(visit) + 1), ", ".join(used), fb_clean(txt, 300), "Y"]
+            try:
+                fb_sheet().append_row(row, value_input_option="RAW")
+                st.session_state["fb_last"] = time.time()
+                fb_rows.clear()
+                st.success("의견이 등록되었습니다. 고맙습니다!")
+            except Exception as e:
+                st.error(f"의견을 저장하지 못했습니다({type(e).__name__}). 잠시 뒤 다시 시도해 주세요.")
+    try:
+        df = fb_rows()
+    except Exception as e:
+        st.caption(f"의견 목록을 불러오지 못했습니다({type(e).__name__}).")
+        return
+    if df.empty:
+        st.caption("아직 남겨진 의견이 없어요. 첫 의견을 남겨 주세요.")
+        return
+    sat_n = pd.to_numeric(df["만족도"], errors="coerce")
+    vis_n = pd.to_numeric(df["방문의향"], errors="coerce")
+    a, b, c = st.columns(3)
+    a.metric("의견 수", f"{len(df)}개")
+    b.metric("평균 만족도", f"{sat_n.mean():.1f} / 5" if sat_n.notna().any() else "-")
+    c.metric("방문 의향(있음 이상)", f"{(vis_n >= 4).mean():.0%}" if vis_n.notna().any() else "-")
+    st.caption("앱 이용자가 남긴 의견이라 표본이 작고 치우칠 수 있습니다.")
+    rows = ""
+    for _, r in df.head(20).iterrows():
+        n = pd.to_numeric(r["만족도"], errors="coerce")
+        stars = "★" * int(n) + "☆" * (5 - int(n)) if pd.notna(n) and 1 <= n <= 5 else ""
+        rows += (f'<div class="fb"><div class="fbh"><b>{esc(r["닉네임"])}</b> <span class="star">{stars}</span>'
+                 f'<span class="d">{esc(r["작성시각"])}</span></div>'
+                 + (f'<div>{esc(r["의견"])}</div>' if known(r["의견"]) else "") + "</div>")
+    st.markdown(rows, unsafe_allow_html=True)
+
+
 def page_about():
     hero("서비스 소개 및 평가", "개발 배경, 이용 방법, 활용 데이터, 추천 방식, 한계, 개인정보 처리 방식을 안내합니다.")
     S = load_summary() or {}
@@ -1074,20 +1175,7 @@ def page_about():
         for n in S.get("개인정보", []):
             st.markdown(f"- {n}")
     with t4:
-        st.warning("현재 이 앱에는 평가 응답을 저장하는 기능이 없습니다. 아래 응답은 서버에 저장되지 않으며, "
-                   "원하시면 파일로 내려받아 직접 제출할 수 있습니다.")
-        with st.form("eval"):
-            a = st.radio("추천 결과에 얼마나 만족하셨나요?", ["매우 불만족", "불만족", "보통", "만족", "매우 만족"], index=2, horizontal=True)
-            b = st.radio("추천받은 관광지에 방문할 의향이 있나요?", ["전혀 없음", "없음", "보통", "있음", "매우 있음"], index=2, horizontal=True)
-            m = st.multiselect("사용한 추천 방식", MODES)
-            txt = st.text_area("개선 의견(개인정보는 적지 마세요)", max_chars=500)
-            ok = st.form_submit_button("응답 정리하기")
-        if ok:
-            buf = io.StringIO()
-            pd.DataFrame([{"응답시각": rc.rc_now().isoformat(timespec="minutes"), "만족도": a, "방문의향": b,
-                           "사용방식": ", ".join(m), "의견": txt}]).to_csv(buf, index=False)
-            st.success("응답을 정리했습니다. 저장되지 않았으니 필요하면 내려받으세요.")
-            st.download_button("응답 CSV 내려받기", buf.getvalue().encode("utf-8-sig"), "제주추천_평가응답.csv", "text/csv")
+        page_feedback()
 
 
 # ─────────────────────────────────────────────────────────────
