@@ -611,6 +611,9 @@ button[data-baseweb="tab"][aria-selected="true"] p {color: var(--jt-d) !importan
 .pact a.map:hover {background: var(--jt-d); border-color: var(--jt-d);}
 @media (min-width: 768px) {.pact a.map {flex: 2 1 auto;} .pact a.sub {flex: 1 1 auto;}}
 @media (max-width: 767px) {.pact a.sub {flex: 1 1 0;}}
+[class*="st-key-bg3_"] [data-testid="stHorizontalBlock"] {gap: 10px;}
+.st-key-modepick {margin-bottom: 4px;}
+.st-key-modepick button {min-height: 44px; padding: 8px 18px;}
 </style>
 """, unsafe_allow_html=True)
 
@@ -1717,14 +1720,12 @@ def grid_buttons(key, options, cols=2, multi=False):
 
 
 def radio_cards(label, key, options):
-    """이름 + 설명이 있는 선택 카드(라디오, 설명은 captions)"""
-    kw = {}
-    if st.session_state.get(key) is None:                       # 아직 안 고름 → 아무것도 선택하지 않은 상태로 시작
-        st.session_state.pop(key, None)
-        kw = {"index": None}
-    with st.container(key=f"rc_{key}"):
-        st.radio(label, options, key=key, format_func=ml_fmt, captions=[ML_META.get(o, ("", "", ""))[2] for o in options],
-                 label_visibility="collapsed", **kw)
+    """선택 카드: 아이콘 + 이름 버튼(고르면 강조) + 고른 항목의 설명 한 줄.
+    (라디오를 꾸미는 방식은 Streamlit 버전에 따라 깨져서 버튼으로 만든다)"""
+    grid_buttons(key, options, cols=3 if len(options) == 3 else 2)
+    cur = st.session_state.get(key)
+    if cur and ML_META.get(cur, (None, None, ""))[2]:
+        st.caption(f"{ml_text(cur)}: {ML_META[cur][2]}")
 
 
 def pill_choice(label, key, options):
@@ -1968,8 +1969,15 @@ def page_act():
 
 def page_recommend():
     hero("관광지 추천", "추천 방식을 고르고 조건을 입력하면 근처의 대체 여행지 3곳을 추천합니다.")
+    ss = st.session_state
+    seg = getattr(st, "segmented_control", None)                    # 붙어 있는 구획 버튼(없는 버전이면 라디오)
     with st.container(key="modepick"):
-        mode = st.radio("추천 방식", MODES, key="rec_mode", horizontal=True, label_visibility="collapsed")
+        if seg is not None:
+            picked = seg("추천 방식", MODES, key="rec_mode", label_visibility="collapsed")
+        else:
+            picked = st.radio("추천 방식", MODES, key="rec_mode", horizontal=True, label_visibility="collapsed")
+    mode = picked or ss.get("_mode_last") or MODES[1]                # 같은 버튼을 다시 눌러 선택이 풀려도 직전 방식 유지
+    ss["_mode_last"] = mode
     st.caption(MODE_INFO[mode][2])
     miss = missing_files(CORE_FILES)
     if mode == "기본 추천":
