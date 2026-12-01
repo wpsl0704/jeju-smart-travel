@@ -644,7 +644,7 @@ PET = {"pk": ["미입력", "개", "고양이", "기타"], "psz": ["미입력", "
        "pcg": ["미입력", "준비함", "준비 안 함"], "pfi": ["미입력", "해당 안 함", "해당"]}
 # 세부 조건(선택) 기본값 — 이전 화면의 기본값과 같다
 COND_DEF = {"origin": "함덕해수욕장", "date": None, "tmode": TMODE_OPTS[0], "time": dt.time(10, 0), "km": KM_OPTS[0],
-            "open": False, "unv": True, "resv": False, "comp": [], "uage": "", "cages": "", "int": list(INTENSITY)[0],
+            "open": False, "unv": True, "resv": False, "comp": [], "uage": "", "cages": "", "ncomp": 0, "int": list(INTENSITY)[0],
             "intreq": False, "amen": [], "amk": "우선 추천", "bud": BUDGET_OPTS[0], "bwon": 30000,
             "pk": "미입력", "pkg": 0.0, "psz": "미입력", "pcg": "미입력", "pfi": "미입력", "wx": WX_AUTO}
 
@@ -661,7 +661,9 @@ def cond_init(p, origins):
         ss.setdefault(p + k, list(v) if isinstance(v, list) else v)
     if not isinstance(ss.get(p + "date"), dt.date) or ss[p + "date"] < today:   # 지난 날짜가 남아 있으면 오늘로
         ss[p + "date"] = today
-    keep([p + k for k in COND_DEF])
+    for j in range(MAX_COMP + 1):
+        ss.setdefault(f"{p}age{j}", None)
+    keep([p + k for k in COND_DEF] + [f"{p}age{j}" for j in range(MAX_COMP + 1)])
 
 
 def cond_get(p):
@@ -673,7 +675,7 @@ def cond_get(p):
     wx = g("wx")
     c = {"origin": g("origin"), "date": g("date") or rc.rc_today(), "time_mode": g("tmode"), "time": g("time"),
          "max_km": g("km"), "open_only": g("open"), "unverified_out": g("unv"), "resv_out": g("resv"),
-         "companions": list(g("comp")), "user_age": g("uage"), "comp_ages": g("cages"), "intensity": g("int"),
+         "companions": list(g("comp")), "user_age": ages_text(p)[0], "comp_ages": ages_text(p)[1], "intensity": g("int"),
          "int_req": g("intreq"), "amen": list(g("amen")), "amen_kind": g("amk"), "budget": g("bud"), "budget_won": g("bwon"),
          "pet_kind": g("pk"), "pet_kg": g("pkg"), "pet_size": g("psz"), "pet_cage": g("pcg"), "pet_fierce": g("pfi")}
     c["wx_mode"] = "방문일 예보 자동 반영" if wx == WX_AUTO else "날씨 직접 선택"
@@ -693,6 +695,40 @@ def render_where(p, origins):
         q("언제 방문하세요?", hint="방문일 날씨와 운영 여부를 함께 확인해요.")
         st.date_input("방문 예정 날짜", min_value=today, max_value=today + dt.timedelta(days=365), key=p + "date",
                       label_visibility="collapsed")
+
+
+AGE_OPTS = [None] + list(range(0, 101))
+MAX_COMP = 9                                                    # 본인 제외 최대 9명(10명까지 나이별 요금 계산)
+
+
+def age_fmt(v):
+    return "선택 안 함" if v is None else f"{v}세"
+
+
+def render_ages(p):
+    """방문자 1(본인)·방문자 2…의 나이를 목록에서 고른다(입장료 계산·이용 연령 확인에만 사용, 저장 안 함)"""
+    ss = st.session_state
+    st.markdown("**방문자 나이** <small>(입장료 계산·이용 연령 확인에만 쓰고 저장하지 않아요)</small>", unsafe_allow_html=True)
+    band = ss.get("m_n") if p == "m_" else None
+    n = st.number_input("함께 가는 사람 수(나 빼고)", min_value=0, max_value=MAX_COMP, step=1, key=p + "ncomp",
+                        help="여행 인원과 같게 맞춰 주세요." + (f" 앞에서 고른 여행 인원: {band}" if band else ""))
+    for i in range(0, int(n) + 1, 2):                          # 두 명씩 한 줄(모바일에서도 순서 유지)
+        row = st.columns(2)
+        for j, col in zip(range(i, min(i + 2, int(n) + 1)), row):
+            col.selectbox("방문자 1 (나)" if j == 0 else f"방문자 {j + 1}", AGE_OPTS, key=f"{p}age{j}", format_func=age_fmt)
+    if int(n) > 0 and any(ss.get(f"{p}age{j}") is None for j in range(int(n) + 1)):
+        st.caption("나이를 고르지 않은 사람이 있으면 일행 전체 입장료는 계산하지 않아요.")
+
+
+def ages_text(p):
+    """방문자 나이 → (본인 나이, 동반자 나이) 글자. build_condition은 이전과 같은 글자 입력을 받는다."""
+    ss = st.session_state
+    if str(ss.get(p + "uage") or "").strip() or str(ss.get(p + "cages") or "").strip():   # 예전 글자 입력(시험용)
+        return ss.get(p + "uage") or "", ss.get(p + "cages") or ""
+    n = int(ss.get(p + "ncomp") or 0)
+    ages = [ss.get(f"{p}age{j}") for j in range(n + 1)]
+    me = "" if ages[0] is None else str(ages[0])
+    return me, ", ".join(str(a) for a in ages[1:] if a is not None)
 
 
 def render_details(p, D, header=True):
@@ -716,10 +752,7 @@ def render_details(p, D, header=True):
         st.markdown("**함께하는 분** (여러 명 선택 가능)")
         choice("함께하는 분", rc.RC_COMPANIONS, p + "comp", multi=True,
                help="어르신을 골라도 활동적인 곳을 무조건 빼지 않습니다. 원하는 활동 강도를 함께 골라 주세요.")
-        a, b = st.columns(2)
-        a.text_input("본인 나이", key=p + "uage", placeholder="예: 42", help="입장료 계산과 이용 연령 확인에만 씁니다. 저장하지 않습니다.")
-        b.text_input("동반자 나이(쉼표로 구분)", key=p + "cages", placeholder="예: 40, 8, 5",
-                     help="입장료 계산과 이용 연령 확인에만 씁니다. 저장하지 않습니다.")
+        render_ages(p)
         st.markdown("**얼마나 걷고 움직이실 건가요?**")
         choice("희망 활동 강도", list(INTENSITY), p + "int")
         st.checkbox("활동 강도를 필수 조건으로 적용", key=p + "intreq", help="필수로 하면 활동 강도가 확인되지 않은 곳도 뺍니다(후보가 크게 줄 수 있음).")
@@ -732,7 +765,7 @@ def render_details(p, D, header=True):
     with st.expander("🎫 입장료 예산"):
         choice("예산 설정", BUDGET_OPTS, p + "bud")
         st.number_input("예산 금액(원)", min_value=0, max_value=1_000_000, step=1000, key=p + "bwon")
-        st.caption("예산을 쓰려면 본인 나이와 동반자 나이를 모두 입력해야 실제 일행 기준으로 계산합니다.")
+        st.caption("예산을 쓰려면 위 '함께하는 분' 칸의 방문자 나이를 모두 골라 주세요. 일행 전체 기준으로 입장료를 계산해요.")
     with st.expander("🐶 반려동물과 함께라면"):
         st.caption("'함께하는 분'에 반려동물을 고른 경우에만 사용합니다.")
         st.markdown("**종류**")
@@ -764,7 +797,7 @@ def build_condition(c, D, origins, party_band=None, model_age=None):
         else:
             errs.append(f"본인 나이는 0~120 사이의 숫자로 입력하세요: '{ua_txt}'")
     if c["budget"] in ("일행 전체 입장료", "1인 평균 입장료", "개인별 최대 입장료") and ua is None:
-        errs.append("예산을 쓰려면 본인 나이를 입력하세요(나이를 모르면 요금을 계산할 수 없어 모든 유료 시설이 빠집니다).")
+        errs.append("예산을 쓰려면 '방문자 나이'에서 내 나이를 골라 주세요. 나이에 따라 입장료가 달라져요.")
     n_people = 1 + len(cages)
     if party_band and c["budget"] in ("일행 전체 입장료", "1인 평균 입장료", "개인별 최대 입장료"):
         msg = rc.rc_party_check(party_band, n_people)     # 예산을 쓰면 인원 불일치를 반드시 막는다
@@ -1324,7 +1357,9 @@ def run_personal(kind, c, model_inp=None, acts=None, acts_only=False):
     timings["전체(조회 포함)"] = time.perf_counter() - t_all
     note = ""
     if info.get("일행인원확인") and (str(c["user_age"] or "").strip() or str(c["comp_ages"] or "").strip()):   # 나이를 넣은 경우에만 안내
-        note = info["일행인원확인"] + " — 일행 전체 입장료는 계산하지 않았습니다(여행 인원과 나이 입력 수를 맞추면 계산합니다)."
+        m = re.search(r"여행 인원 '([^']+)'과 나이를 입력한 일행 (\d+)명", info["일행인원확인"])
+        note = (f"여행 인원({m.group(1)})과 나이를 고른 사람 수({m.group(2)}명)가 달라서 일행 전체 입장료는 계산하지 않았어요. "
+                "'함께 가는 사람 수'와 나이를 여행 인원에 맞추면 계산해요.") if m else info["일행인원확인"]
     return {"top": top, "st": stt, "info": info, "proba": proba, "origin": c["origin"], "wx": wxv, "timings": timings,
             "acts": acts or [], "party_note": note, "live": {}}
 
@@ -1673,6 +1708,43 @@ def ml_summary(c):
                 unsafe_allow_html=True)
 
 
+FRIENDLY_RULE = {
+    "R1": "'혼자'를 골랐는데 여행 인원이 2명 이상이에요. 혼자 여행이면 인원을 '1명'으로, 일행이 있으면 '혼자' 대신 함께 가는 사람을 골라 주세요.",
+    "R2": "여행 인원을 '1명'으로 골랐어요. 혼자 여행이면 함께하는 사람에서 '혼자'를 골라 주세요.",
+    "R3": "'혼자'와 가족·친구 같은 일행은 함께 고를 수 없어요. 둘 중 하나만 골라 주세요.",
+    "R4": "함께하는 사람을 하나 이상 골라 주세요.",
+    "R5": "어린이·영유아와 함께라면 '혼자' 대신 가족 등 함께 가는 사람을 골라 주세요."}
+
+
+def friendly_error(msg):
+    """추천 모듈의 오류 문장 → 여행자가 이해하기 쉬운 문장(여러 개면 각각 바꿔 이어 붙임)"""
+    parts = [x for x in str(msg).split(" / ") if x.strip()]
+    if len(parts) > 1:
+        return " ".join(dict.fromkeys(friendly_error(x) for x in parts))
+    codes = re.findall(r"\b(R[1-6])\b", msg)
+    if codes:
+        return "선택한 내용을 다시 확인해 주세요. " + " ".join(FRIENDLY_RULE.get(c, "") for c in dict.fromkeys(codes)).strip()
+    m = re.search(r"여행 인원 '([^']+)'과 나이를 입력한 일행 (\d+)명", msg)
+    if m:
+        return (f"여행 인원({m.group(1)})과 나이를 고른 사람 수({m.group(2)}명)가 달라요. "
+                "예산을 쓰려면 '함께 가는 사람 수'와 나이를 여행 인원에 맞춰 주세요.")
+    if "나이는 0~120" in msg:
+        return "나이를 다시 확인해 주세요. 0~120세 사이로 골라 주세요."
+    if "본인 나이" in msg and "예산" in msg:
+        return "예산을 쓰려면 방문자 나이를 골라 주세요. 나이에 따라 입장료가 달라져요."
+    return re.sub(r"^(입력 오류|입력 모순): ", "입력을 확인해 주세요: ", msg)
+
+
+def ml_rule_check():
+    """2단계에서 바로 알려 줄 동반·인원 모순(35단원 규칙 R1~R4와 같은 조건)"""
+    mi = ml_model_input()
+    comp, n = set(mi["동반"]), mi["인원구간"]
+    alone, people = "혼자" in comp, bool(comp & {"가족", "친구·연인", "직장동료", "기타동반"})
+    hit = [k for k, v in {"R1": alone and n not in (None, "1명"), "R2": n == "1명" and not alone,
+                          "R3": alone and people}.items() if v]
+    return " ".join(FRIENDLY_RULE[k] for k in hit)
+
+
 def run_and_store(kind, key, c, model_inp=None, acts=None, acts_only=False):
     """추천 계산(입력 오류는 화면에 표시) → 성공하면 True"""
     try:
@@ -1685,7 +1757,7 @@ def run_and_store(kind, key, c, model_inp=None, acts=None, acts_only=False):
         return True
     except ValueError as e:
         st.session_state.pop(key, None)
-        st.error(str(e).replace("입력 오류: ", "입력을 확인해 주세요: ").replace("입력 모순: ", "입력을 확인해 주세요: "))
+        st.error(friendly_error(str(e)))
         return False
 
 
@@ -1755,8 +1827,11 @@ def page_ml():
         st.rerun()
     if nxt and not last:
         miss = ml_missing([step])
+        clash = ml_rule_check() if step == 2 and not miss else ""
         if miss:
             st.warning("아직 고르지 않은 항목이 있어요: " + " / ".join(miss))
+        elif clash:
+            st.warning(clash)
         else:
             ss["m_step"] = step + 1
             st.rerun()
