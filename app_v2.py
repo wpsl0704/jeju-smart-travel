@@ -48,7 +48,9 @@ def svg_icon(body, size=22):
             f'stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">{body}</svg>')
 
 
-ICON = {'logo': '<path d="M3 16l5-7 4 5 3-3 6 5"/><path d="M3 20c2 0 2-1 4.5-1s2.5 1 4.5 1 2-1 4.5-1 2.5 1 4.5 1"/>', 'basic': '<circle cx="12" cy="12" r="9"/><path d="M15.5 8.5l-2 5-5 2 2-5z"/>', 'ml': '<path d="M4 6h10M4 12h6M4 18h12"/><circle cx="17" cy="6" r="2"/><circle cx="13" cy="12" r="2"/><circle cx="19" cy="18" r="2"/>', 'act': '<path d="M5 21V4"/><path d="M5 4h11l-2 4 2 4H5"/>'}
+ICON = {"pin": '<path d="M12 21s-6-5.3-6-10a6 6 0 0 1 12 0c0 4.7-6 10-6 10z"/><circle cx="12" cy="11" r="2.2"/>',
+        "phone": '<path d="M5 4h3l2 5-2.5 1.5a11 11 0 0 0 6 6L15 14l5 2v3a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2z"/>',
+        "globe": '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/>','logo': '<path d="M3 16l5-7 4 5 3-3 6 5"/><path d="M3 20c2 0 2-1 4.5-1s2.5 1 4.5 1 2-1 4.5-1 2.5 1 4.5 1"/>', 'basic': '<circle cx="12" cy="12" r="9"/><path d="M15.5 8.5l-2 5-5 2 2-5z"/>', 'ml': '<path d="M4 6h10M4 12h6M4 18h12"/><circle cx="17" cy="6" r="2"/><circle cx="13" cy="12" r="2"/><circle cx="19" cy="18" r="2"/>', 'act': '<path d="M5 21V4"/><path d="M5 4h11l-2 4 2 4H5"/>'}
 ACT_DESC = {"자연경관": "숲·오름·폭포 등 경치 감상", "트레킹": "올레길·숲길 걷기", "박물관·테마공원": "박물관·전시·테마파크",
             "해변활동": "해수욕장·해변 산책", "식도락": "시장·먹거리", "레포츠": "골프·카트·체험 레저", "기타": "그 밖의 체험"}
 INTENSITY = {"제한 없음": "상관없음", "낮음 (가벼운 산책·관람)": "저강도", "보통 (일반적인 관광)": "저·중강도"}
@@ -600,6 +602,15 @@ button[data-baseweb="tab"][aria-selected="true"] p {color: var(--jt-d) !importan
 .st-key-moderows [data-testid="stColumn"]:last-child {flex: 0 0 88px; width: 88px;}
 .mrow b {display: block; font-size: 16.5px; color: var(--ink);}
 .mrow span {display: block; font-size: 13.5px; color: var(--sub); margin-top: 2px; line-height: 1.5;}
+/* 홈 카드 높이 맞춤 · 추천 카드 버튼 */
+@media (min-width: 768px) {.mcard {min-height: 272px; box-sizing: border-box;}}
+.pact a {display: inline-flex; align-items: center; justify-content: center; gap: 7px;}
+.pact a svg {flex: 0 0 auto;}
+.pact a.sub {background: var(--jt-l); border-color: transparent; color: var(--jt-d);}
+.pact a.sub:hover {background: #D5ECEE;}
+.pact a.map:hover {background: var(--jt-d); border-color: var(--jt-d);}
+@media (min-width: 768px) {.pact a.map {flex: 2 1 auto;} .pact a.sub {flex: 1 1 auto;}}
+@media (max-width: 767px) {.pact a.sub {flex: 1 1 0;}}
 </style>
 """, unsafe_allow_html=True)
 
@@ -1148,15 +1159,15 @@ def card_html(row, poi, why, live=None, timed=True, wx=None):
     note = (f'<div class="pnote">{"·".join(unknown)}는 확인되지 않았어요. 방문 전 아래 {how}로 확인해 주세요.</div>'
             if unknown else "")
     li = "".join(f"<li>{esc(w)}</li>" for w in why)
-    acts_html = [f'<a class="map" href="{naver_url(row["hubTatsNm"])}" target="_blank" rel="noopener">네이버 지도에서 보기 ↗</a>']
+    acts_html = [f'<a class="map" href="{naver_url(row["hubTatsNm"])}" target="_blank" rel="noopener">{svg_icon(ICON["pin"], 18)}네이버 지도에서 보기</a>']
     tel = known(row.get("전화번호"))
     if tel:
         num = re.sub(r"[^0-9+]", "", tel.split(",")[0].split("/")[0])
         if num:
-            acts_html.append(f'<a href="tel:{esc(num)}">전화</a>')
+            acts_html.append(f'<a class="sub" href="tel:{esc(num)}">{svg_icon(ICON["phone"], 17)}전화하기</a>')
     home = url_of(row.get("홈페이지"))
     if home:
-        acts_html.append(f'<a href="{esc(home)}" target="_blank" rel="noopener">홈페이지 ↗</a>')
+        acts_html.append(f'<a class="sub" href="{esc(home)}" target="_blank" rel="noopener">{svg_icon(ICON["globe"], 17)}홈페이지</a>')
     photo = photo_html(row, row["추천순위"])
     rkb = "" if photo else f'<span class="rkb">{int(row["추천순위"])}위</span>'
     return (f'<div class="card pcard{"" if photo else " nophoto"}">{photo}<div class="pbody">'
@@ -1487,7 +1498,7 @@ def basic_card_html(rank, c, tt):
         chips += f'<span class="chip ok">관광객 {esc(demand_short(dc / oc))}</span>'
     return (f'<div class="card pcard basic"><div class="pbody"><div class="ptag"><span class="rkb">{rank}위</span>{esc(tag)}</div>'
             f'<div class="pname">{esc(c["목적지명_정리"])}</div><div class="chips">{chips}</div>'
-            f'<div class="pact"><a class="map" href="{naver_url(c["목적지명_정리"])}" target="_blank" rel="noopener">네이버 지도에서 보기 ↗</a></div>'
+            f'<div class="pact"><a class="map" href="{naver_url(c["목적지명_정리"])}" target="_blank" rel="noopener">{svg_icon(ICON["pin"], 18)}네이버 지도에서 보기</a></div>'
             f'</div></div>')
 
 
