@@ -614,6 +614,14 @@ button[data-baseweb="tab"][aria-selected="true"] p {color: var(--jt-d) !importan
 [class*="st-key-bg3_"] [data-testid="stHorizontalBlock"] {gap: 10px;}
 .st-key-modepick {margin-bottom: 4px;}
 .st-key-modepick button {min-height: 44px; padding: 8px 18px;}
+/* 질문 제목 공통 양식(필수/선택 배지) */
+.qlab {display: flex; align-items: center; flex-wrap: wrap; gap: 6px; font-size: 16px; font-weight: 800; color: var(--ink);
+       margin: 18px 0 8px 0; letter-spacing: -.2px; line-height: 1.4;}
+.qlab .b {font-size: 11.5px; font-weight: 700; border-radius: 4px; padding: 1px 7px; line-height: 1.6;}
+.qlab .b.req {background: var(--jt-l); color: var(--jt-d);}
+.qlab .b.opt {background: #F1F5F9; color: var(--sub);}
+.qlab small {font-size: 12.5px; font-weight: 500; color: var(--sub);}
+.qlab + .qh {margin-top: -4px;}
 </style>
 """, unsafe_allow_html=True)
 
@@ -628,11 +636,15 @@ def sec(t):
     st.markdown(f'<div class="sec">{esc(t)}</div>', unsafe_allow_html=True)
 
 
-def q(text, required=True, hint=None):
-    """질문형 제목 + 필수/선택 표시"""
+def qlabel(text, required=True, note=None, hint=None):
+    """모든 질문 제목의 공통 양식: 제목 + 필수/선택 배지 + (여러 개 선택 같은 보조 글) + (설명 한 줄)"""
     badge = '<span class="b req">필수</span>' if required else '<span class="b opt">선택</span>'
-    st.markdown(f'<div class="q">{esc(text)}{badge}</div>' + (f'<div class="qh">{esc(hint)}</div>' if hint else ""),
-                unsafe_allow_html=True)
+    st.markdown(f'<div class="qlab">{esc(text)}{badge}' + (f'<small>{esc(note)}</small>' if note else "") + '</div>'
+                + (f'<div class="qh">{esc(hint)}</div>' if hint else ""), unsafe_allow_html=True)
+
+
+def q(text, required=True, hint=None):
+    qlabel(text, required=required, hint=hint)
 
 
 def choice(label, options, key, multi=False, fmt=None, help=None):
@@ -767,10 +779,10 @@ def render_where(p, origins):
     today = rc.rc_today()
     a, b = st.columns([1.3, 1])
     with a:
-        q("어디에서 출발하세요?", hint="원래 가려던 관광지나, 지금 계신 곳(숙소·회의장)에서 가까운 관광지를 골라 주세요.")
+        q("출발지", hint="원래 가려던 관광지나, 지금 계신 곳(숙소·회의장)에서 가까운 관광지를 골라 주세요.")
         st.selectbox("출발 관광지(원래 가려던 곳)", sorted(origins.index), key=p + "origin", label_visibility="collapsed")
     with b:
-        q("언제 방문하세요?", hint="방문일 날씨와 운영 여부를 함께 확인해요.")
+        q("방문 날짜", hint="방문일 날씨와 운영 여부를 함께 확인해요.")
         st.date_input("방문 예정 날짜", min_value=today, max_value=today + dt.timedelta(days=365), key=p + "date",
                       label_visibility="collapsed")
 
@@ -813,7 +825,7 @@ def render_details(p, D, header=True):
     """선택: 세부 조건(접어 두고 필요할 때만)"""
     c37 = D["conf37"]
     if header:
-        q("더 꼼꼼하게 고를까요?", required=False, hint="고르지 않아도 추천을 받을 수 있어요. 필요한 항목만 펼쳐 보세요.")
+        q("더 정확한 추천을 위한 옵션", required=False, hint="고르지 않아도 추천을 받을 수 있어요. 필요한 항목만 펼쳐 보세요.")
     with st.expander("출발 시각과 이동 거리"):
         st.markdown("**시각 기준**")
         choice("시각 기준", TMODE_OPTS, p + "tmode",
@@ -1524,8 +1536,9 @@ def page_basic():
             st.markdown('<div class="wq">원래 어디를 가려고 하셨나요?</div>'
                         '<div class="wd">출발지에서 자동차로 가깝고 관광객이 적은 곳을 추천합니다.</div>',
                         unsafe_allow_html=True)
+            q("출발지", hint="원래 가려던 관광지나, 지금 계신 곳에서 가까운 관광지를 골라 주세요.")
             selected = st.selectbox("방문하려는 관광지를 선택하세요", options, key="b_origin", label_visibility="collapsed")
-            wsub("무엇을 더 중요하게 볼까요?", "필수")
+            wsub("추천 기준")
             radio_cards("추천 기준을 선택하세요", "b_weight", list(bc.WEIGHT_OPTIONS))
             with st.container(key="wiznav"):
                 go_btn = st.button("추천 받기  ›", key="b_go", type="primary", use_container_width=True)
@@ -1649,8 +1662,8 @@ ML_TITLE = {1: ("언제, 어디로 떠나시나요?", "출발지에서 자동차
             3: ("어떻게 이동하시나요?", "주로 이용할 이동수단을 고르세요."),
             4: ("어떤 여행을 좋아하시나요?", "여행 목적과 제주를 고른 이유를 고르세요."),
             5: ("마지막으로, 여행자 정보를 알려 주세요", "선호 활동 예측에만 쓰고 저장하지 않습니다.")}
-ML_SUB = {"체류구간": "제주에 며칠 머무세요?", "인원구간": "모두 몇 명인가요?", "여행목적": "이번 여행의 목적은요?",
-          "선택요인": "제주를 고른 가장 큰 이유는요?", "연령대": "나이대", "성별": "성별", "동반": "함께하는 사람", "주교통": "이동수단"}
+ML_SUB = {"체류구간": "여행 기간", "인원구간": "여행 인원", "여행목적": "여행 목적", "선택요인": "제주를 고른 이유",
+          "연령대": "나이대", "성별": "성별", "동반": "함께하는 사람", "주교통": "이동수단"}   # 큰 제목이 질문이라 작은 제목은 짧게
 ML_ORDER = {"인원구간": ["1명", "2명", "3~4명", "5~9명", "10명 이상"],
             "동반": ["혼자", "친구·연인", "가족", "직장동료", "반려동물", "기타동반"],
             "여행목적": ["휴가·순수여행", "비즈니스·교육", "기타여행"],
@@ -1758,8 +1771,8 @@ def wiz_title(step):
     st.markdown(f'<div class="wq">{esc(t)}</div><div class="wd">{esc(d)}</div>', unsafe_allow_html=True)
 
 
-def wsub(text, note=None):
-    st.markdown(f'<div class="wsub">{esc(text)}' + (f' <small>{esc(note)}</small>' if note else "") + '</div>', unsafe_allow_html=True)
+def wsub(text, note=None, required=True):
+    qlabel(text, required=required, note=None if note == "필수" else note)
 
 
 def ml_summary(c):
@@ -1863,12 +1876,13 @@ def page_ml():
             wsub(ML_SUB["체류구간"], "필수")
             pill_choice("체류 기간", ML_KEYS["체류구간"], ml_options("체류구간", uv, spec))
         elif step == 2:
-            wsub(ML_SUB["동반"], "여러 개 선택")
+            wsub(ML_SUB["동반"], "여러 개 선택 가능")
             grid_buttons(ML_KEYS["동반"], ml_options("동반", uv, spec), cols=2, multi=True)
             wsub(ML_SUB["인원구간"], "필수")
             pill_choice("여행 인원", ML_KEYS["인원구간"], ml_options("인원구간", uv, spec))
             st.caption("인원은 사람 수만 셉니다. 반려동물만 데리고 혼자 가면 '반려동물' + '1명'을 고르면 돼요.")
         elif step == 3:
+            wsub(ML_SUB["주교통"])
             radio_cards("이동수단", ML_KEYS["주교통"], ml_options("주교통", uv, spec))
         elif step == 4:
             wsub(ML_SUB["여행목적"], "필수")
@@ -1880,7 +1894,8 @@ def page_ml():
             pill_choice("연령대", ML_KEYS["연령대"], ml_options("연령대", uv, spec))
             wsub(ML_SUB["성별"], "필수")
             pill_choice("성별", ML_KEYS["성별"], ml_options("성별", uv, spec))
-            st.markdown('<div class="wline"></div><div class="wopt">더 정확한 추천을 위한 선택 옵션</div>', unsafe_allow_html=True)
+            st.markdown('<div class="wline"></div>', unsafe_allow_html=True)
+            qlabel("더 정확한 추천을 위한 옵션", required=False, hint="고르지 않아도 추천을 받을 수 있어요. 필요한 항목만 펼쳐 보세요.")
             render_details("m_", D, header=False)
             st.caption("방문 월과 계절은 방문 날짜에서 자동으로 정합니다. 실제 나이·동반자 나이는 취향 예측에 넣지 않고 입장료·이용 연령 확인에만 씁니다.")
         last = step == n
@@ -1954,11 +1969,12 @@ def page_act():
         st.markdown('<div class="wq">활동으로 찾기</div>'
                     '<div class="wd">출발지·날짜와 하고 싶은 활동을 고르면 근처 관광지를 추천합니다.</div>', unsafe_allow_html=True)
         render_where("a_", origins)
-        wsub("어떤 활동을 하고 싶으세요?", "여러 개 선택")
+        wsub("하고 싶은 활동", "여러 개 선택 가능")
         grid_buttons("a_acts", classes, cols=2, multi=True)
         st.caption(" · ".join(f"{a}: {ACT_DESC.get(a, '')}" for a in classes))
         st.checkbox("선택한 활동만 추천(부족하면 3곳보다 적게 나옴)", key="a_only")
-        st.markdown('<div class="wline"></div><div class="wopt">더 정확한 추천을 위한 선택 옵션</div>', unsafe_allow_html=True)
+        st.markdown('<div class="wline"></div>', unsafe_allow_html=True)
+        qlabel("더 정확한 추천을 위한 옵션", required=False, hint="고르지 않아도 추천을 받을 수 있어요. 필요한 항목만 펼쳐 보세요.")
         render_details("a_", D, header=False)
         with st.container(key="wiznav"):
             go_ = st.button("추천 받기  ›", key="a_go", type="primary", use_container_width=True)
