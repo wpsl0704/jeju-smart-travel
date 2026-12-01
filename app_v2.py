@@ -536,13 +536,68 @@ button[data-testid="stBaseButton-pillsActive"] p, button[data-testid="stBaseButt
 button[kind="pillsActive"], button[kind="segmented_controlActive"] {background: var(--jt-l) !important; border-color: var(--jt) !important;
   box-shadow: inset 0 0 0 1px var(--jt);}
 button[kind="pillsActive"] p, button[kind="segmented_controlActive"] p {color: var(--jt-d); font-weight: 800;}
+/* 절제된 스타일: 둥근 모서리·그림자·알약 모양 줄이기 */
+.st-key-wizcard {border-radius: 16px; box-shadow: none; border: 1px solid var(--line);}
+.st-key-wizcard .wq + .sumbar, .st-key-wizcard .wq + div {margin-top: 12px;}
+.hero2 {border-radius: 16px;}
+.hero2 .credit, .pimg .credit {border-radius: 4px;}
+.hero2 .season {background: none; border: 0; padding: 0; backdrop-filter: none; -webkit-backdrop-filter: none; font-size: 14px; opacity: .92;}
+.card.pcard {border-radius: 14px; box-shadow: none;}
+.icard, .result-card, .bcard, .mcard {border-radius: 12px;}
+.pimg .rank, .ptag .rkb {border-radius: 6px;}
+.chips {gap: 0; row-gap: 4px;}
+.chip {background: none !important; padding: 0; border-radius: 0; font-size: 14px; font-weight: 600; color: #334155;}
+.chip + .chip::before {content: "·"; margin: 0 8px; color: #CBD5E1; font-weight: 400;}
+.chip.ok {color: #047857;} .chip.warn {color: #B45309;} .chip.no {color: #B91C1C;}
+.why {background: none; padding: 10px 0 0 0; border-top: 1px solid #EEF2F2; border-radius: 0;}
+.pnote {border-radius: 8px;}
+.pact a {border-radius: 10px;}
+.wx, .wx.compact {background: #fff; border: 1px solid var(--line); border-radius: 12px;}
+.wx .it {border-radius: 8px; background: #F8FAFC;}
+.sumbar {border-radius: 10px; background: #F8FAFC; border: 0;}
+.sumbar .pill {background: none !important; color: #334155 !important; padding: 0; margin: 0; border-radius: 0; font-size: 13.5px;}
+.sumbar .pill + .pill::before {content: "·"; margin: 0 7px; color: #94A3B8;}
+.stButton > button, .stFormSubmitButton > button, .stLinkButton > a, .st-key-wiznav .stButton > button,
+[class*="st-key-bg"] .stButton > button {border-radius: 10px;}
+[class*="st-key-rc_"] label[data-baseweb="radio"], [class*="st-key-rc_"] [role="radiogroup"] > label {border-radius: 10px;}
+button[data-testid^="stBaseButton-pills"], button[kind^="pills"], button[data-testid^="stBaseButton-segmented_control"] {border-radius: 8px;}
+[data-testid="stExpander"] details {border-radius: 10px;}
+[data-baseweb="select"] > div, .stDateInput input, .stTextInput input, .stNumberInput input, .stTimeInput input {border-radius: 8px;}
+.segbar .segs i {border-radius: 2px; height: 4px;}
+.st-key-fbpick label[data-baseweb="radio"], .st-key-fbpick [role="radiogroup"] > label {border-radius: 8px;}
+/* 상단 메뉴: 알약 → 밑줄 */
+.st-key-topnav label[data-baseweb="radio"], .st-key-topnav [role="radiogroup"] > label {background: none !important; border: 0 !important;
+  border-radius: 0 !important; padding: 6px 2px !important; margin: 0 0 0 16px !important; border-bottom: 2px solid transparent !important;}
+.st-key-topnav label:has(input:checked) {background: none !important; border-bottom-color: var(--jt) !important;}
+.st-key-topnav label:has(input:checked) p {color: var(--jt-d) !important; font-weight: 800;}
+@media (max-width: 640px) {.st-key-topnav label[data-baseweb="radio"], .st-key-topnav [role="radiogroup"] > label {margin: 0 16px 0 0 !important;}}
+/* 추천 방식 선택: 알약 → 붙어 있는 구획 */
+.st-key-modepick [role="radiogroup"] {gap: 0 !important; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; background: #fff; width: fit-content;}
+.st-key-modepick label[data-baseweb="radio"], .st-key-modepick [role="radiogroup"] > label {border: 0 !important; border-radius: 0 !important;
+  border-right: 1px solid var(--line) !important; margin: 0 !important;}
+.st-key-modepick [role="radiogroup"] > label:last-child {border-right: 0 !important;}
+@media (max-width: 640px) {.st-key-modepick [role="radiogroup"] {width: 100%;}
+  .st-key-modepick label[data-baseweb="radio"], .st-key-modepick [role="radiogroup"] > label {border-right: 0 !important; border-bottom: 1px solid var(--line) !important;}}
+/* 소개 탭: 알약 → 밑줄 */
+button[data-baseweb="tab"] {background: none !important; border: 0 !important; border-radius: 0 !important; border-bottom: 2px solid transparent !important;
+  padding: 8px 2px !important; margin-right: 16px;}
+button[data-baseweb="tab"][aria-selected="true"] {border-bottom-color: var(--jt) !important;}
+button[data-baseweb="tab"][aria-selected="true"] p {color: var(--jt-d) !important; font-weight: 800;}
+/* 홈: 추천 방식 목록 */
+.st-key-moderows {background: #fff; border: 1px solid var(--line); border-radius: 12px; padding: 4px 16px;}
+.st-key-moderows [data-testid="stHorizontalBlock"] {flex-wrap: nowrap; gap: 12px; padding: 12px 0; border-bottom: 1px solid #EEF2F2;}
+.st-key-moderows [data-testid="stHorizontalBlock"]:last-child {border-bottom: 0;}
+.st-key-moderows [data-testid="stColumn"] {min-width: 0;}
+.st-key-moderows [data-testid="stColumn"]:last-child {flex: 0 0 88px; width: 88px;}
+.mrow b {display: block; font-size: 16.5px; color: var(--ink);}
+.mrow span {display: block; font-size: 13.5px; color: var(--sub); margin-top: 2px; line-height: 1.5;}
 </style>
 """, unsafe_allow_html=True)
 
 
-def hero(title, desc, label="JEJU SMART TRAVEL 2.0"):
+def hero(title, desc, label=""):
     """페이지 머리말. title은 HTML 허용(강조는 <em>)"""
-    st.markdown(f'<div class="phead"><div class="eye">{esc(label)}</div><div class="t">{title}</div>'
+    st.markdown(f'<div class="phead">' + (f'<div class="eye">{esc(label)}</div>' if label else "") + f'<div class="t">{title}</div>'
                 f'<div class="d">{desc}</div></div>', unsafe_allow_html=True)
 
 
@@ -1098,7 +1153,7 @@ def card_html(row, poi, why, live=None, timed=True, wx=None):
     return (f'<div class="card pcard{"" if photo else " nophoto"}">{photo}<div class="pbody">'
             f'<div class="ptag">{rkb}{tag}</div><div class="pname">{esc(row["hubTatsNm"])}</div>'
             f'<div class="chips">{chips}</div><div class="pinfo">{fx}</div>{note}'
-            f'<div class="why"><b>이런 점이 좋아요</b><ul>{li}</ul></div>'
+            f'<div class="why"><b>추천 이유</b><ul>{li}</ul></div>'
             f'<div class="pact">{"".join(acts_html)}</div></div></div>')
 
 
@@ -1367,9 +1422,9 @@ def run_personal(kind, c, model_inp=None, acts=None, acts_only=False):
 # ─────────────────────────────────────────────────────────────
 # 7. 페이지
 # ─────────────────────────────────────────────────────────────
-MODE_INFO = {"기본 추천": ("🧭", "가장 빠르게", "원래 가려던 곳만 고르면 가깝고 덜 붐비는 대체 여행지를 바로 찾아 드려요."),
-             "여행 취향 맞춤 추천": ("💡", "추천", "몇 가지 질문에 답하면 여행 스타일로 예측한 선호 활동과 일행·날씨까지 함께 고려해요."),
-             "활동 선택 추천": ("🏖️", "직접 고르기", "자연경관, 박물관, 해변처럼 하고 싶은 활동을 직접 골라 추천받아요.")}
+MODE_INFO = {"기본 추천": ("🧭", "가장 빠름", "출발지만 고르면 이동시간과 관광객 수로 바로 추천"),
+             "여행 취향 맞춤 추천": ("💡", "추천", "5단계 질문으로 여행 스타일·일행·날씨까지 반영"),
+             "활동 선택 추천": ("🏖️", "직접 선택", "자연경관·박물관·해변 등 하고 싶은 활동 기준")}
 
 
 def page_home():
@@ -1379,23 +1434,16 @@ def page_home():
            f'<span class="credit">사진 {esc(hp["이름"])} · 한국관광공사 · 공공누리 제1유형</span>') if hp else ""
     st.markdown(f'<div class="hero2">{img}<div class="shade"></div><div class="txt"><span class="season">{ic} {esc(slogan)}</span>'
                 f'<div class="h">가려던 곳이 붐빈다면,<br><em>근처의 숨은 제주</em>로</div>'
-                f'<div class="d">이동거리와 관광객 수, 여행 스타일, 날씨와 운영시간까지 함께 보고 '
-                f'대신 가 볼 만한 곳을 골라 드려요.</div></div></div>', unsafe_allow_html=True)
-    sec("어떤 방식으로 찾아볼까요?")
-    cols = st.columns(3)
-    for col, name in zip(cols, MODES):
-        ic, tag, desc = MODE_INFO[name]
-        with col:
-            st.markdown(f'<div class="mcard"><div class="ic">{ic}</div><span class="tag">{esc(tag)}</span>'
-                        f'<div class="t">{esc(name)}</div><div class="p">{esc(desc)}</div></div>', unsafe_allow_html=True)
-            st.button(f"{name} 시작하기", key=f"home_{name}", on_click=go, args=("관광지 추천", name), use_container_width=True,
-                      type="primary" if name == "여행 취향 맞춤 추천" else "secondary")
-    sec("이렇게 찾아 드려요")
-    st.markdown('<div class="how">'
-                '<div><span class="n">1</span><span><b>원래 가려던 곳과 날짜</b>그곳에서 자동차로 가까운 관광지를 후보로 모아요.</span></div>'
-                '<div><span class="n">2</span><span><b>여행 스타일과 일행</b>동반자, 활동 강도, 예산 같은 조건을 원하는 만큼 골라요.</span></div>'
-                '<div><span class="n">3</span><span><b>추천 3곳과 지도</b>이동시간, 운영 여부, 입장료, 날씨를 한눈에 확인해요.</span></div>'
-                '</div>', unsafe_allow_html=True)
+                f'<div class="d">이동거리·관광객 수·날씨·운영시간을 함께 비교해 근처의 대체 여행지를 추천합니다.</div>'
+                f'</div></div>', unsafe_allow_html=True)
+    sec("추천 방식")
+    with st.container(key="moderows"):                             # 같은 카드 3개 대신 목록 한 줄씩
+        for name in MODES:
+            ic_, tag, desc = MODE_INFO[name]
+            a, b = st.columns([3, 1], vertical_alignment="center")
+            a.markdown(f'<div class="mrow"><b>{esc(name)}</b><span>{esc(desc)}</span></div>', unsafe_allow_html=True)
+            b.button("시작", key=f"home_{name}", on_click=go, args=("관광지 추천", name), use_container_width=True,
+                     type="primary" if name == "여행 취향 맞춤 추천" else "secondary")
     st.caption("추천 결과는 데이터에 기반한 후보입니다. 운영 여부·혼잡도·안전은 방문 전 공식 안내를 확인하세요.")
 
 
@@ -1454,7 +1502,7 @@ def page_basic():
     if ss["b_view"] != "result" or not res:
         with st.container(key="wizcard"):
             st.markdown('<div class="wq">원래 어디를 가려고 하셨나요?</div>'
-                        '<div class="wd">그곳에서 자동차로 가깝고, 관광객이 상대적으로 적은 곳을 찾아 드려요.</div>',
+                        '<div class="wd">출발지에서 자동차로 가깝고 관광객이 적은 곳을 추천합니다.</div>',
                         unsafe_allow_html=True)
             selected = st.selectbox("방문하려는 관광지를 선택하세요", options, key="b_origin", label_visibility="collapsed")
             wsub("무엇을 더 중요하게 볼까요?", "필수")
@@ -1468,8 +1516,7 @@ def page_basic():
         return
     cands, selected = res["cands"], res["selected"]
     with st.container(key="wizcard"):
-        st.markdown(f'<div class="wq">{esc(selected)} 대신,<br>이런 곳은 어떠세요?</div>'
-                    f'<div class="wd">가깝고 관광객이 상대적으로 적은 곳을 찾았어요.</div>', unsafe_allow_html=True)
+        st.markdown(f'<div class="wq">{esc(selected)} 주변 추천</div>', unsafe_allow_html=True)
         wl = res.get("w_label")
         st.markdown('<div class="sumbar">' + "".join(f'<span class="pill">{esc(x)}</span>'
                     for x in [selected, wl and BASIC_META.get(wl, (None, wl))[1]] if x) + "</div>", unsafe_allow_html=True)
@@ -1577,11 +1624,11 @@ ML_STEPS = ["언제·어디로", "누구와", "이동수단", "여행 스타일"
 ML_KEYS = {"인원구간": "m_n", "동반": "m_with", "여행목적": "m_purp", "선택요인": "m_why", "체류구간": "m_stay",
            "주교통": "m_trans", "연령대": "m_age", "성별": "m_sex"}
 ML_REQ = {1: ["체류구간"], 2: ["동반", "인원구간"], 3: ["주교통"], 4: ["여행목적", "선택요인"], 5: ["연령대", "성별"]}
-ML_TITLE = {1: ("언제, 어디로 떠나시나요?", "출발할 곳과 방문 날짜를 골라 주세요. 그 근처에서 덜 붐비는 곳을 찾아 드려요."),
-            2: ("누구와 함께 떠나시나요?", "함께하는 사람을 모두 골라 주세요."),
-            3: ("어떻게 이동하시나요?", "주로 이용할 이동수단을 골라 주세요."),
-            4: ("어떤 여행을 좋아하시나요?", "이번 여행의 목적과 제주를 고른 이유를 알려 주세요."),
-            5: ("마지막으로, 여행자 정보를 알려 주세요", "선호 활동을 예측하는 데만 쓰고 저장하지 않아요.")}
+ML_TITLE = {1: ("언제, 어디로 떠나시나요?", "출발지에서 자동차로 가까운 관광지 중에서 추천합니다."),
+            2: ("누구와 함께 떠나시나요?", "함께하는 사람을 모두 고르세요."),
+            3: ("어떻게 이동하시나요?", "주로 이용할 이동수단을 고르세요."),
+            4: ("어떤 여행을 좋아하시나요?", "여행 목적과 제주를 고른 이유를 고르세요."),
+            5: ("마지막으로, 여행자 정보를 알려 주세요", "선호 활동 예측에만 쓰고 저장하지 않습니다.")}
 ML_SUB = {"체류구간": "제주에 며칠 머무세요?", "인원구간": "모두 몇 명인가요?", "여행목적": "이번 여행의 목적은요?",
           "선택요인": "제주를 고른 가장 큰 이유는요?", "연령대": "나이대", "성별": "성별", "동반": "함께하는 사람", "주교통": "이동수단"}
 ML_ORDER = {"인원구간": ["1명", "2명", "3~4명", "5~9명", "10명 이상"],
@@ -1774,8 +1821,7 @@ def page_ml():
         with st.container(key="wizcard"):
             stepper(n)
             c = cond_get("m_")
-            st.markdown(f'<div class="wq">{esc(c["origin"])} 대신,<br>이런 곳은 어떠세요?</div>'
-                        f'<div class="wd">고른 조건으로 가까운 숨은 여행지 3곳을 찾았어요.</div>', unsafe_allow_html=True)
+            st.markdown(f'<div class="wq">{esc(c["origin"])} 주변 추천</div>', unsafe_allow_html=True)
             ml_summary(c)
             with st.container(key="wiznav"):
                 a, b = st.columns([1, 1])
@@ -1874,8 +1920,7 @@ def page_act():
     if ss["a_view"] == "result" and ss.get("act_res"):              # 결과: 추천 관광지 3곳
         c = cond_get("a_")
         with st.container(key="wizcard"):
-            st.markdown(f'<div class="wq">{esc(c["origin"])} 대신,<br>이런 곳은 어떠세요?</div>'
-                        f'<div class="wd">고른 활동으로 가까운 숨은 여행지를 찾았어요.</div>', unsafe_allow_html=True)
+            st.markdown(f'<div class="wq">{esc(c["origin"])} 주변 추천</div>', unsafe_allow_html=True)
             act_summary(c, list(ss.get("a_acts") or []), bool(ss.get("a_only")))
             with st.container(key="wiznav"):
                 if st.button("조건 바꾸기", key="a_edit", icon=":material/tune:", use_container_width=True):
@@ -1885,8 +1930,8 @@ def page_act():
             "act", "act_res", cond_get("a_"), None, list(ss.get("a_acts") or []), bool(ss.get("a_only"))))
         return
     with st.container(key="wizcard"):
-        st.markdown('<div class="wq">하고 싶은 활동으로<br>숨은 제주를 찾아볼까요?</div>'
-                    '<div class="wd">원래 가려던 곳과 날짜, 하고 싶은 활동을 골라 주세요.</div>', unsafe_allow_html=True)
+        st.markdown('<div class="wq">활동으로 찾기</div>'
+                    '<div class="wd">출발지·날짜와 하고 싶은 활동을 고르면 근처 관광지를 추천합니다.</div>', unsafe_allow_html=True)
         render_where("a_", origins)
         wsub("어떤 활동을 하고 싶으세요?", "여러 개 선택")
         grid_buttons("a_acts", classes, cols=2, multi=True)
@@ -1902,7 +1947,7 @@ def page_act():
 
 
 def page_recommend():
-    hero("어떤 방식으로 <em>숨은 제주</em>를 찾아볼까요?", "방식을 고르고 질문에 답하면 대신 가 볼 만한 곳 3곳을 추천해 드려요.")
+    hero("관광지 추천", "추천 방식을 고르고 조건을 입력하면 근처의 대체 여행지 3곳을 추천합니다.")
     with st.container(key="modepick"):
         mode = st.radio("추천 방식", MODES, key="rec_mode", horizontal=True, label_visibility="collapsed",
                         format_func=lambda m: f"{MODE_INFO[m][0]} {m}")
@@ -2138,7 +2183,7 @@ def paras(text):
 
 
 def page_about():
-    hero("<em>숨은 제주</em>를 이렇게 찾아 드려요", "만든 이유, 이용 방법, 추천 방식, 사용한 데이터와 출처, 개인정보 처리 방식을 안내합니다.")
+    hero("서비스 소개", "만든 이유, 이용 방법, 추천 방식, 데이터 출처, 개인정보 처리 방식을 안내합니다.")
     S = load_summary() or {}
     t1, t2, t3, t4 = st.tabs(["서비스 소개", "데이터·출처", "개인정보", "평가"])
     with t1:
