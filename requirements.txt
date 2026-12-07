@@ -1,13 +1,16 @@
-streamlit
-pandas
+# 기존 app_test.py와 신규 app_v2.py가 함께 쓰는 목록입니다.
+# 기존 requirements.txt에 여기 없는 줄이 있으면 지우지 말고 그대로 두세요.
+streamlit>=1.46        # 상단 메뉴(st.navigation position="top")에 필요
+pandas>=2.2
+numpy>=2.0,<2.4
 folium
 streamlit-folium
 requests
 python-dotenv
-numpy
-scikit-learn==1.6.1
+# 신규 앱(app_v2.py)
+scikit-learn==1.6.1   # 27_활동선호예측_모델.joblib을 저장한 버전(다른 버전에서는 모델을 읽지 못함)
 joblib
-holidays
-tzdata
-gspread
+holidays            # 명절·공휴일 휴무 판단
+tzdata              # Windows 등에서 한국 시간대(Asia/Seoul) 사용
+gspread             # 이용자 평가(후기)를 구글 시트에 저장
 google-auth
