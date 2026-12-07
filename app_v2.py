@@ -627,29 +627,33 @@ header[data-testid="stHeader"] {background: rgba(246,249,249,.92); backdrop-filt
 header[data-testid="stHeader"] a[href] p, header[data-testid="stHeader"] [data-testid="stTopNavLink"] p {font-weight: 600;}
 .st-key-topnav {margin-bottom: 6px;}
 /* 카드 한 줄 소개 */
-.pdesc {font-size: 14px; color: #475569; line-height: 1.6; margin: -2px 0 10px 0; word-break: keep-all;}
+.pdesc {font-size: 14px; color: #475569; line-height: 1.6; margin: -2px 0 10px 0;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;}                /* 화면이 좁아도 한 줄 */
 /* 5단계: 앞에서 받은 나이대 확인 줄 */
 .agefix {display: flex; align-items: baseline; flex-wrap: wrap; gap: 8px; padding: 12px 14px; margin: 2px 0 18px;
   background: #F8FAFA; border: 1px solid var(--line); border-radius: 8px;}
 .agefix .k {font-size: 13px; font-weight: 700; color: var(--sub);}
 .agefix b {font-size: 16px; color: var(--ink);}
 .agefix .s {font-size: 13px; color: var(--sub);}
-/* 추천 방식: 밑줄 탭(관광·예약 사이트에서 흔한 형태) */
-.st-key-modepick [data-testid="stButtonGroup"] {width: 100%; border-bottom: 1px solid var(--line);}
-.st-key-modepick [data-testid="stButtonGroup"] > div, .st-key-modepick [data-testid="stButtonGroup"] div:has(> button) {gap: 26px !important; flex-wrap: nowrap;}
-.st-key-modepick button, .st-key-modepick button[kind^="segmented_control"], .st-key-modepick button[data-testid^="stBaseButton-segmented_control"] {
-  background: transparent !important; border: 0 !important; border-bottom: 2px solid transparent !important; border-radius: 0 !important;
-  box-shadow: none !important; margin: 0 0 -1px 0 !important; padding: 10px 2px 12px !important; min-height: 0 !important;}
-.st-key-modepick button p {font-size: 16px !important; font-weight: 600 !important; color: var(--sub) !important;}
+/* 추천 방식: 한 줄 전환 스위치 */
+.st-key-modepick {background: #E9EFEF; border-radius: 12px; padding: 4px; margin: 4px 0 6px; width: 100%;}
+.st-key-modepick [data-testid="stHorizontalBlock"] {flex-wrap: nowrap !important; gap: 4px !important;}
+.st-key-modepick [data-testid="stColumn"], .st-key-modepick [data-testid="column"] {min-width: 0 !important; width: auto !important; flex: 1 1 0 !important;}
+.st-key-modepick button {background: transparent !important; border: 0 !important; border-radius: 9px !important; box-shadow: none !important;
+  min-height: 46px !important; padding: 6px 10px !important; transition: background .15s, box-shadow .15s;}
+.st-key-modepick button p {font-size: 15px !important; font-weight: 600 !important; color: #5B6B7A !important; white-space: nowrap;}
+.st-key-modepick button [data-testid="stIconMaterial"], .st-key-modepick button span[translate="no"] {color: #8A99A6 !important; font-size: 19px !important;}
+.st-key-modepick button:hover {background: rgba(255,255,255,.55) !important;}
 .st-key-modepick button:hover p {color: var(--ink) !important;}
-.st-key-modepick button[kind="segmented_controlActive"], .st-key-modepick button[data-testid="stBaseButton-segmented_controlActive"] {
-  border-bottom-color: var(--jt) !important;}
-.st-key-modepick button[kind="segmented_controlActive"] p, .st-key-modepick button[data-testid="stBaseButton-segmented_controlActive"] p {
-  color: var(--jt-d) !important; font-weight: 800 !important;}
+.st-key-mode_on button, .st-key-mode_on button:hover {background: #fff !important; box-shadow: 0 1px 2px rgba(15,23,42,.08), 0 2px 8px rgba(15,23,42,.06) !important;}
+.st-key-mode_on button p {color: var(--jt-d) !important; font-weight: 800 !important;}
+.st-key-mode_on button [data-testid="stIconMaterial"], .st-key-mode_on button span[translate="no"] {color: var(--jt) !important;}
+.st-key-modepick button:focus-visible {outline: 2px solid var(--jt) !important; outline-offset: 1px;}
 @media (max-width: 640px) {
-  .st-key-modepick [data-testid="stButtonGroup"] > div, .st-key-modepick [data-testid="stButtonGroup"] div:has(> button) {gap: 0 !important;}
-  .st-key-modepick button {flex: 1 1 auto; padding: 10px 2px 12px !important;}
-  .st-key-modepick button p {font-size: 13.5px !important; white-space: nowrap; letter-spacing: -.2px;}}
+  .st-key-modepick button {min-height: 52px !important; padding: 4px 2px !important; flex-direction: column; gap: 0 !important;}
+  .st-key-modepick button > div {flex-direction: column !important; gap: 2px !important;}
+  .st-key-modepick button p {font-size: 12.5px !important; letter-spacing: -.3px;}
+  .st-key-modepick button [data-testid="stIconMaterial"], .st-key-modepick button span[translate="no"] {font-size: 18px !important; margin: 0 !important;}}
 </style>
 """, unsafe_allow_html=True)
 
@@ -1176,14 +1180,39 @@ def fee_detail(row):
     return short(raw) if raw else None
 
 
-def one_line(text, limit=70):
-    """관광공사 소개글의 첫 문장만(길면 자름). 소개가 없으면 빈 글자"""
+def first_sentence(text):
+    """관광공사 소개글의 첫 문장(소개가 없거나 글자가 아니면 빈 글자)"""
     t = re.sub(r"\s+", " ", known(text) or "").strip()
-    if not t:
+    if not re.search(r"[가-힣]", t):
         return ""
     m = re.search(r"^(.+?[다요]\.)(\s|$)", t)
-    first = m.group(1) if m else t
-    return first if len(first) <= limit else first[:limit].rstrip(" ,·") + "…"
+    return m.group(1) if m else t
+
+
+@st.cache_data(show_spinner=False)
+def short_intro_map(path):
+    """관광지별 한 줄 소개(37-2 소개글을 줄인 것, 파일 37-2_한줄소개.csv). 파일이 없으면 빈 사전"""
+    try:
+        d = pd.read_csv(path, encoding="utf-8-sig")
+        return {str(a).strip(): str(b).strip() for a, b in zip(d["관광지"], d["한줄소개"]) if known(b)}
+    except Exception:
+        return {}
+
+
+def card_intro(row):
+    """카드 한 줄 소개: 줄인 소개가 있으면 그것, 없으면 원문 첫 문장을 잘라서"""
+    s = short_intro_map(str(BASE_DIR / "37-2_한줄소개.csv")).get(str(row.get("hubTatsNm", "")).strip())
+    return s or one_line(row.get("소개"))
+
+
+def one_line(text, limit=46):
+    """카드 한 줄 소개: 첫 문장, 길면 낱말 경계에서 자르고 '…'"""
+    first = first_sentence(text)
+    if len(first) <= limit:
+        return first
+    cut = first[:limit]
+    sp = cut.rfind(" ")
+    return (cut[:sp] if sp > limit // 2 else cut).rstrip(" ,·&") + "…"
 
 
 def card_html(row, poi, why, live=None, timed=True, wx=None):
@@ -1230,7 +1259,8 @@ def card_html(row, poi, why, live=None, timed=True, wx=None):
     return (f'<div class="card pcard{"" if photo else " nophoto"}">{photo}<div class="pbody">'
             f'<div class="ptag">{rkb}{tag}</div><div class="pname">{esc(row["hubTatsNm"])}</div>'
             f'<div class="chips">{chips}</div>'
-            + (f'<div class="pdesc">{esc(one_line(row.get("소개")))}</div>' if one_line(row.get("소개")) else "")
+            + (f'<div class="pdesc" title="{esc(first_sentence(row.get("소개")))}">{esc(card_intro(row))}</div>'
+               if card_intro(row) else "")
             + f'<div class="pinfo">{fx}</div>{note}'
             f'<div class="why"><b>추천 이유</b><ul>{li}</ul></div>'
             f'<div class="pact">{"".join(acts_html)}</div></div></div>')
@@ -1497,6 +1527,7 @@ def run_personal(kind, c, model_inp=None, acts=None, acts_only=False):
 # ─────────────────────────────────────────────────────────────
 # 7. 페이지
 # ─────────────────────────────────────────────────────────────
+MODE_ICON = {"기본 추천": ":material/near_me:", "여행 취향 맞춤 추천": ":material/tune:", "활동 선택 추천": ":material/hiking:"}
 MODE_INFO = {"기본 추천": ("basic", "가장 빠름", "출발지만 고르면 이동시간과 관광객 수로 바로 추천"),
              "여행 취향 맞춤 추천": ("ml", "추천", "5단계 질문으로 여행 스타일·일행·날씨까지 반영"),
              "활동 선택 추천": ("act", "직접 선택", "자연경관·박물관·해변 등 하고 싶은 활동 기준")}
@@ -2111,13 +2142,15 @@ def page_act():
 def page_recommend():
     hero("관광지 추천", "추천 방식을 고르고 조건을 입력하면 근처의 대체 여행지 3곳을 추천합니다.")
     ss = st.session_state
-    seg = getattr(st, "segmented_control", None)                    # 붙어 있는 구획 버튼(없는 버전이면 라디오)
-    with st.container(key="modepick"):
-        if seg is not None:
-            picked = seg("추천 방식", MODES, key="rec_mode", label_visibility="collapsed")
-        else:
-            picked = st.radio("추천 방식", MODES, key="rec_mode", horizontal=True, label_visibility="collapsed")
-    mode = picked or ss.get("_mode_last") or MODES[1]                # 같은 버튼을 다시 눌러 선택이 풀려도 직전 방식 유지
+    if ss.get("rec_mode") not in MODES:
+        ss["rec_mode"] = ss.get("_mode_last") if ss.get("_mode_last") in MODES else MODES[1]
+    with st.container(key="modepick"):                              # 한 줄 전환 스위치(고른 칸만 흰 바탕으로 떠 보임)
+        cols = st.columns(len(MODES), gap="small")
+        for i, (m, col) in enumerate(zip(MODES, cols)):
+            with col.container(key="mode_on" if ss["rec_mode"] == m else f"mode_{i}"):
+                st.button(m, key=f"modebtn_{i}", icon=MODE_ICON[m], use_container_width=True,
+                          on_click=lambda m=m: st.session_state.update(rec_mode=m))
+    mode = ss["rec_mode"]
     ss["_mode_last"] = mode
     st.caption(MODE_INFO[mode][2])
     miss = missing_files(CORE_FILES)
