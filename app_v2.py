@@ -628,6 +628,28 @@ header[data-testid="stHeader"] a[href] p, header[data-testid="stHeader"] [data-t
 .st-key-topnav {margin-bottom: 6px;}
 /* 카드 한 줄 소개 */
 .pdesc {font-size: 14px; color: #475569; line-height: 1.6; margin: -2px 0 10px 0; word-break: keep-all;}
+/* 5단계: 앞에서 받은 나이대 확인 줄 */
+.agefix {display: flex; align-items: baseline; flex-wrap: wrap; gap: 8px; padding: 12px 14px; margin: 2px 0 18px;
+  background: #F8FAFA; border: 1px solid var(--line); border-radius: 8px;}
+.agefix .k {font-size: 13px; font-weight: 700; color: var(--sub);}
+.agefix b {font-size: 16px; color: var(--ink);}
+.agefix .s {font-size: 13px; color: var(--sub);}
+/* 추천 방식: 밑줄 탭(관광·예약 사이트에서 흔한 형태) */
+.st-key-modepick [data-testid="stButtonGroup"] {width: 100%; border-bottom: 1px solid var(--line);}
+.st-key-modepick [data-testid="stButtonGroup"] > div, .st-key-modepick [data-testid="stButtonGroup"] div:has(> button) {gap: 26px !important; flex-wrap: nowrap;}
+.st-key-modepick button, .st-key-modepick button[kind^="segmented_control"], .st-key-modepick button[data-testid^="stBaseButton-segmented_control"] {
+  background: transparent !important; border: 0 !important; border-bottom: 2px solid transparent !important; border-radius: 0 !important;
+  box-shadow: none !important; margin: 0 0 -1px 0 !important; padding: 10px 2px 12px !important; min-height: 0 !important;}
+.st-key-modepick button p {font-size: 16px !important; font-weight: 600 !important; color: var(--sub) !important;}
+.st-key-modepick button:hover p {color: var(--ink) !important;}
+.st-key-modepick button[kind="segmented_controlActive"], .st-key-modepick button[data-testid="stBaseButton-segmented_controlActive"] {
+  border-bottom-color: var(--jt) !important;}
+.st-key-modepick button[kind="segmented_controlActive"] p, .st-key-modepick button[data-testid="stBaseButton-segmented_controlActive"] p {
+  color: var(--jt-d) !important; font-weight: 800 !important;}
+@media (max-width: 640px) {
+  .st-key-modepick [data-testid="stButtonGroup"] > div, .st-key-modepick [data-testid="stButtonGroup"] div:has(> button) {gap: 0 !important;}
+  .st-key-modepick button {flex: 1 1 auto; padding: 10px 2px 12px !important;}
+  .st-key-modepick button p {font-size: 13.5px !important; white-space: nowrap; letter-spacing: -.2px;}}
 </style>
 """, unsafe_allow_html=True)
 
@@ -1683,7 +1705,7 @@ ML_TITLE = {1: ("언제, 어디로 떠나시나요?", "출발지에서 자동차
             2: ("누구와 함께 떠나시나요?", "함께하는 사람을 모두 고르세요."),
             3: ("어떻게 이동하시나요?", "주로 이용할 이동수단을 고르세요."),
             4: ("어떤 여행을 좋아하시나요?", "여행 목적과 제주를 고른 이유를 고르세요."),
-            5: ("마지막으로, 여행자 정보를 알려 주세요", "선호 활동 예측에만 쓰고 저장하지 않습니다.")}
+            5: ("마지막으로, 성별과 추가 조건을 알려 주세요", "성별은 선호 활동 예측에만 쓰고 저장하지 않습니다. 추가 조건은 고르지 않아도 돼요.")}
 ML_SUB = {"체류구간": "여행 기간", "인원구간": "여행 인원", "여행목적": "여행 목적", "선택요인": "제주를 고른 이유",
           "연령대": "나이대", "성별": "성별", "동반": "함께하는 사람", "주교통": "이동수단"}   # 큰 제목이 질문이라 작은 제목은 짧게
 ML_ORDER = {"인원구간": ["1명", "2명", "3~4명", "5~9명", "10명 이상"],
@@ -1769,6 +1791,14 @@ def pill_choice(label, key, options):
 
 
 BAND_RANGE = {"1명": (1, 1), "2명": (2, 2), "3~4명": (3, 4), "5~9명": (5, 9), "10명 이상": (10, 10)}
+
+
+def age_band(age):
+    """2단계에서 고른 내 나이 → 모델 나이대(설문 구분과 같게)"""
+    if age is None:
+        return None
+    a = int(age)
+    return "19세 이하" if a <= 19 else "60대 이상" if a >= 60 else f"{a // 10 * 10}대"
 
 
 def ml_total():
@@ -1931,6 +1961,8 @@ def page_ml():
     cond_init("m_", origins)
     ss.setdefault("m_with", [])                                     # 버튼으로 고르는 값(위젯 아님)
     keep([k for f, k in ML_KEYS.items() if f != "동반"] + ["m_total"])
+    if ss.get("m_age0") is not None and age_band(ss["m_age0"]) in uv["연령대"]:   # 나이대는 2단계의 내 나이로 정한다
+        ss["m_age"] = age_band(ss["m_age0"])
     ss.setdefault("m_step", 1)
     step, n = ss["m_step"], len(ML_STEPS)
     if step > n:                                                    # 결과: 추천 관광지 3곳
@@ -1974,14 +2006,19 @@ def page_ml():
             wsub(ML_SUB["선택요인"], "필수")
             pill_choice("선택 이유", ML_KEYS["선택요인"], ml_options("선택요인", uv, spec))
         else:
-            wsub(ML_SUB["연령대"], "필수")
-            pill_choice("연령대", ML_KEYS["연령대"], ml_options("연령대", uv, spec))
+            if ss.get("m_age0") is not None:                        # 앞에서 나이를 받았으니 다시 묻지 않는다
+                st.markdown(f'<div class="agefix"><span class="k">나이대</span><b>{esc(ss.get("m_age"))}</b>'
+                            f'<span class="s">2단계에서 입력한 내 나이({esc(ss["m_age0"])}세) 기준</span></div>',
+                            unsafe_allow_html=True)
+            else:
+                wsub(ML_SUB["연령대"], "필수")
+                pill_choice("연령대", ML_KEYS["연령대"], ml_options("연령대", uv, spec))
             wsub(ML_SUB["성별"], "필수")
             pill_choice("성별", ML_KEYS["성별"], ml_options("성별", uv, spec))
             st.markdown('<div class="wline"></div>', unsafe_allow_html=True)
             qlabel("더 정확한 추천을 위한 옵션", required=False, hint="고르지 않아도 추천을 받을 수 있어요. 필요한 항목만 펼쳐 보세요.")
             render_details("m_", D, header=False)
-            st.caption("방문 월과 계절은 방문 날짜에서 자동으로 정합니다. 실제 나이·동반자 나이는 취향 예측에 넣지 않고 입장료·이용 연령 확인에만 씁니다.")
+            st.caption("방문 월과 계절은 방문 날짜에서, 나이대는 2단계에서 입력한 내 나이에서 자동으로 정합니다. 동반자 나이는 입장료·이용 연령 확인에만 씁니다.")
         last = step == n
         with st.container(key="wiznav"):
             a, b = st.columns([1, 3.2])
