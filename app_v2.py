@@ -622,6 +622,12 @@ button[data-baseweb="tab"][aria-selected="true"] p {color: var(--jt-d) !importan
 .qlab .b.opt {background: #F1F5F9; color: var(--sub);}
 .qlab small {font-size: 12.5px; font-weight: 500; color: var(--sub);}
 .qlab + .qh {margin-top: -4px;}
+/* 상단 메뉴(Streamlit 머리줄) */
+header[data-testid="stHeader"] {background: rgba(246,249,249,.92); backdrop-filter: blur(6px); border-bottom: 1px solid #E8EEEE;}
+header[data-testid="stHeader"] a[href] p, header[data-testid="stHeader"] [data-testid="stTopNavLink"] p {font-weight: 600;}
+.st-key-topnav {margin-bottom: 6px;}
+/* 카드 한 줄 소개 */
+.pdesc {font-size: 14px; color: #475569; line-height: 1.6; margin: -2px 0 10px 0; word-break: keep-all;}
 </style>
 """, unsafe_allow_html=True)
 
@@ -704,6 +710,7 @@ st.session_state.setdefault("rec_mode", MODES[1])
 
 def go(menu, mode=None):
     st.session_state["menu"] = menu
+    st.session_state["_goto"] = menu                               # 상단 메뉴 페이지 이동은 본문에서(st.switch_page)
     if mode:
         st.session_state["rec_mode"] = mode
 
@@ -842,7 +849,10 @@ def render_details(p, D, header=True):
         st.markdown("**함께하는 분** (여러 명 선택 가능)")
         choice("함께하는 분", rc.RC_COMPANIONS, p + "comp", multi=True,
                help="어르신을 골라도 활동적인 곳을 무조건 빼지 않습니다. 원하는 활동 강도를 함께 골라 주세요.")
-        render_ages(p)
+        if p == "m_":
+            st.caption("방문자 나이는 2단계(누구와)에서 입력했어요.")
+        else:
+            render_ages(p)
         st.markdown("**얼마나 걷고 움직이실 건가요?**")
         choice("희망 활동 강도", list(INTENSITY), p + "int")
         st.checkbox("활동 강도를 필수 조건으로 적용", key=p + "intreq", help="필수로 하면 활동 강도가 확인되지 않은 곳도 뺍니다(후보가 크게 줄 수 있음).")
@@ -1144,6 +1154,16 @@ def fee_detail(row):
     return short(raw) if raw else None
 
 
+def one_line(text, limit=70):
+    """관광공사 소개글의 첫 문장만(길면 자름). 소개가 없으면 빈 글자"""
+    t = re.sub(r"\s+", " ", known(text) or "").strip()
+    if not t:
+        return ""
+    m = re.search(r"^(.+?[다요]\.)(\s|$)", t)
+    first = m.group(1) if m else t
+    return first if len(first) <= limit else first[:limit].rstrip(" ,·") + "…"
+
+
 def card_html(row, poi, why, live=None, timed=True, wx=None):
     """추천 관광지 카드: 사진·이름·이동거리·이동시간·운영 여부·입장권 가격 중심. 점수는 아래 '추천 근거'에서 보여 준다.
     사진이 없으면 사진 칸 없이 전체 너비 카드. 운영 여부·입장료를 모르면 안내를 카드에 한 번만 쓴다."""
@@ -1187,7 +1207,9 @@ def card_html(row, poi, why, live=None, timed=True, wx=None):
     rkb = "" if photo else f'<span class="rkb">{int(row["추천순위"])}위</span>'
     return (f'<div class="card pcard{"" if photo else " nophoto"}">{photo}<div class="pbody">'
             f'<div class="ptag">{rkb}{tag}</div><div class="pname">{esc(row["hubTatsNm"])}</div>'
-            f'<div class="chips">{chips}</div><div class="pinfo">{fx}</div>{note}'
+            f'<div class="chips">{chips}</div>'
+            + (f'<div class="pdesc">{esc(one_line(row.get("소개")))}</div>' if one_line(row.get("소개")) else "")
+            + f'<div class="pinfo">{fx}</div>{note}'
             f'<div class="why"><b>추천 이유</b><ul>{li}</ul></div>'
             f'<div class="pact">{"".join(acts_html)}</div></div></div>')
 
@@ -1746,6 +1768,67 @@ def pill_choice(label, key, options):
     choice(label, options, key, fmt=ml_fmt)
 
 
+BAND_RANGE = {"1명": (1, 1), "2명": (2, 2), "3~4명": (3, 4), "5~9명": (5, 9), "10명 이상": (10, 10)}
+
+
+def ml_total():
+    """정확한 여행 인원(2단계). 범위(3~4명 등)면 고른 값, 아직 안 골랐으면 None"""
+    ss, band = st.session_state, st.session_state.get("m_n")
+    if band not in BAND_RANGE:
+        return None
+    lo, hi = BAND_RANGE[band]
+    if lo == hi:
+        return lo
+    t = ss.get("m_total")
+    return t if isinstance(t, int) and lo <= t <= hi else None
+
+
+def ml_ages_missing():
+    """방문자 나이는 모두 필수(1명이면 내 나이) → 빠진 것을 알려 줄 문장(없으면 빈 글자)"""
+    ss, band = st.session_state, st.session_state.get("m_n")
+    if not band:
+        return ""
+    if str(ss.get("m_uage") or "").strip() or str(ss.get("m_cages") or "").strip():   # 예전 글자 입력(시험용)
+        return ""
+    if band == "1명":
+        return "내 나이를 골라 주세요." if ss.get("m_age0") is None else ""
+    n = ml_total()
+    if n is None:
+        return "정확한 인원을 골라 주세요."
+    if any(ss.get(f"m_age{j}") is None for j in range(n)):
+        return "방문자 나이를 모두 골라 주세요."
+    return ""
+
+
+def render_ml_ages():
+    """2단계: 1명이면 내 나이(선택), 2명 이상이면 사람마다 나이(필수)"""
+    ss, band = st.session_state, st.session_state.get("m_n")
+    if not band:
+        return
+    lo, hi = BAND_RANGE.get(band, (1, 1))
+    if band == "1명":
+        wsub("내 나이", "입장료·이용 연령 확인에만 쓰고 저장하지 않아요")
+        st.selectbox("방문자 1 (나)", AGE_OPTS, key="m_age0", format_func=age_fmt, label_visibility="collapsed")
+        ss["m_ncomp"] = 0
+        return
+    if lo != hi:
+        if not (isinstance(ss.get("m_total"), int) and lo <= ss["m_total"] <= hi):
+            ss.pop("m_total", None)
+        wsub("정확한 인원")
+        choice("정확한 인원", list(range(lo, hi + 1)), "m_total", fmt=lambda v: f"{v}명")
+    n = ml_total()
+    if n is None:
+        return
+    ss["m_ncomp"] = n - 1
+    wsub("방문자 나이", "입장료·이용 연령 확인에만 쓰고 저장하지 않아요")
+    if band == "10명 이상":
+        st.caption("10명 이상이면 10명까지 나이를 입력해요.")
+    for i in range(0, n, 2):                                     # 두 명씩 한 줄(모바일에서도 순서 유지)
+        row = st.columns(2)
+        for j, col in zip(range(i, min(i + 2, n)), row):
+            col.selectbox("방문자 1 (나)" if j == 0 else f"방문자 {j + 1}", AGE_OPTS, key=f"m_age{j}", format_func=age_fmt)
+
+
 def ml_model_input():
     ss = st.session_state
     out = {f: ss.get(k) for f, k in ML_KEYS.items()}
@@ -1847,7 +1930,7 @@ def page_ml():
     uv, ss = spec["ui_values"], st.session_state
     cond_init("m_", origins)
     ss.setdefault("m_with", [])                                     # 버튼으로 고르는 값(위젯 아님)
-    keep([k for f, k in ML_KEYS.items() if f != "동반"])
+    keep([k for f, k in ML_KEYS.items() if f != "동반"] + ["m_total"])
     ss.setdefault("m_step", 1)
     step, n = ss["m_step"], len(ML_STEPS)
     if step > n:                                                    # 결과: 추천 관광지 3곳
@@ -1881,6 +1964,7 @@ def page_ml():
             wsub(ML_SUB["인원구간"], "필수")
             pill_choice("여행 인원", ML_KEYS["인원구간"], ml_options("인원구간", uv, spec))
             st.caption("인원은 사람 수만 셉니다. 반려동물만 데리고 혼자 가면 '반려동물' + '1명'을 고르면 돼요.")
+            render_ml_ages()
         elif step == 3:
             wsub(ML_SUB["주교통"])
             radio_cards("이동수단", ML_KEYS["주교통"], ml_options("주교통", uv, spec))
@@ -1910,6 +1994,8 @@ def page_ml():
     if nxt and not last:
         miss = ml_missing([step])
         clash = ml_rule_check() if step == 2 and not miss else ""
+        if step == 2 and not miss and not clash and ml_ages_missing():     # 인원·동반이 맞을 때만 나이 확인
+            miss = [ml_ages_missing().rstrip(".")]
         if miss:
             st.warning("아직 고르지 않은 항목이 있어요: " + " / ".join(miss))
         elif clash:
@@ -1919,6 +2005,8 @@ def page_ml():
             st.rerun()
     if nxt and last:
         miss = ml_missing(list(ML_REQ))
+        if not miss and not ml_rule_check() and ml_ages_missing():
+            miss = [ml_ages_missing().rstrip(".") + "(2단계)"]
         if miss:
             st.error("앞 단계에서 고르지 않은 항목이 있어요: " + " / ".join(miss))
         elif run_and_store("ml", "ml_res", cond_get("m_"), ml_model_input()):
@@ -2263,13 +2351,30 @@ def page_about():
 # 8. 실행
 # ─────────────────────────────────────────────────────────────
 with st.container(key="topnav"):
-    _a, _b = st.columns([1, 1.5], vertical_alignment="center")
+    _a = st
     _a.markdown('<a class="brand" href="./" target="_self" title="처음 화면으로"><span class="logo">' + svg_icon(ICON["logo"], 20) + '</span>'   # 로고를 누르면 홈
                 '<span class="nm"><small>JEJU SMART TRAVEL 2.0</small><span>제주 숨은 여행지 찾기</span></span></a>',
                 unsafe_allow_html=True)    # 링크 안에는 span만(div를 넣으면 Streamlit이 링크를 풀어 모양이 깨짐)
-    _b.radio("메뉴", MENU, key="menu", horizontal=True, label_visibility="collapsed")
 PAGES = {"홈": page_home, "관광지 추천": page_recommend, "서비스 소개 및 평가": page_about}
-PAGES[st.session_state["menu"]]()
+_icons = {"홈": ":material/home:", "관광지 추천": ":material/travel_explore:", "서비스 소개 및 평가": ":material/info:"}
+_urls = {"홈": "home", "관광지 추천": "recommend", "서비스 소개 및 평가": "about"}
+try:                                                                # 웹사이트처럼 화면 맨 위 머리줄의 메뉴(Streamlit 기본 기능)
+    _pages = {t: st.Page(f, title=t, icon=_icons[t], url_path=_urls[t], default=(t == "홈")) for t, f in PAGES.items()}
+    _pg = st.navigation(list(_pages.values()), position="top")
+except (TypeError, AttributeError):                                 # 상단 메뉴를 지원하지 않는 버전이면 구획 버튼 메뉴
+    _pg = None
+if _pg is not None:
+    _goto = st.session_state.pop("_goto", None)
+    if _goto in _pages and _goto != _pg.title:
+        st.switch_page(_pages[_goto])
+    st.session_state["menu"] = _pg.title
+    _pg.run()
+else:
+    _seg = getattr(st, "segmented_control", None)
+    st.session_state.pop("_goto", None)
+    _m = (_seg("메뉴", MENU, key="menu", label_visibility="collapsed") if _seg else
+          st.radio("메뉴", MENU, key="menu", horizontal=True, label_visibility="collapsed"))
+    PAGES[_m or "홈"]()
 st.markdown('<div class="foot">제주 숨은 여행지 찾기 2.0 · JEJU SMART TRAVEL 2.0<br>'
             '2026 제주 관광 데이터 활용사례 공모전 출품작 · 추천은 데이터 기반 후보이며 운영·안전 정보는 방문 전 공식 안내를 확인하세요.<br>'
             '관광지 사진·정보: 한국관광공사 TourAPI(공공누리) · 날씨: Open-Meteo · 지도: OpenStreetMap</div>', unsafe_allow_html=True)
