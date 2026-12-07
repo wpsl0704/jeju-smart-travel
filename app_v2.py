@@ -52,7 +52,7 @@ ICON = {"pin": '<path d="M12 21s-6-5.3-6-10a6 6 0 0 1 12 0c0 4.7-6 10-6 10z"/><c
         "phone": '<path d="M5 4h3l2 5-2.5 1.5a11 11 0 0 0 6 6L15 14l5 2v3a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2z"/>',
         "globe": '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/>','logo': '<path d="M3 16l5-7 4 5 3-3 6 5"/><path d="M3 20c2 0 2-1 4.5-1s2.5 1 4.5 1 2-1 4.5-1 2.5 1 4.5 1"/>', 'basic': '<circle cx="12" cy="12" r="9"/><path d="M15.5 8.5l-2 5-5 2 2-5z"/>', 'ml': '<path d="M4 6h10M4 12h6M4 18h12"/><circle cx="17" cy="6" r="2"/><circle cx="13" cy="12" r="2"/><circle cx="19" cy="18" r="2"/>', 'act': '<path d="M5 21V4"/><path d="M5 4h11l-2 4 2 4H5"/>'}
 ACT_DESC = {"자연경관": "숲·오름·폭포 등 경치 감상", "트레킹": "올레길·숲길 걷기", "박물관·테마공원": "박물관·전시·테마파크",
-            "해변활동": "해수욕장·해변 산책", "식도락": "시장·먹거리", "레포츠": "골프·카트·체험 레저", "기타": "그 밖의 체험"}
+            "해변활동": "해수욕장·해변 산책", "식도락": "전통시장·오일장 구경(맛집·카페는 포함하지 않음)", "레포츠": "골프·카트·체험 레저", "기타": "그 밖의 체험"}
 INTENSITY = {"제한 없음": "상관없음", "낮음 (가벼운 산책·관람)": "저강도", "보통 (일반적인 관광)": "저·중강도"}
 # 데이터의 활동강도에 '고'가 없어 '높음'은 고를 수 없게 했다(고르면 제한 없음과 같아져 오해를 줌)
 LABEL = {"연령대": "연령대", "성별": "성별", "여행목적": "여행 목적", "선택요인": "여행지 선택 기준", "체류구간": "여행 기간",
@@ -875,10 +875,7 @@ def render_details(p, D, header=True):
         st.markdown("**함께하는 분** (여러 명 선택 가능)")
         choice("함께하는 분", rc.RC_COMPANIONS, p + "comp", multi=True,
                help="어르신을 골라도 활동적인 곳을 무조건 빼지 않습니다. 원하는 활동 강도를 함께 골라 주세요.")
-        if p == "m_":
-            st.caption("방문자 나이는 2단계(누구와)에서 입력했어요.")
-        else:
-            render_ages(p)
+        st.caption("방문자 나이는 " + ("2단계(누구와)" if p == "m_" else "위의 '여행 인원'") + "에서 입력했어요.")
         st.markdown("**얼마나 걷고 움직이실 건가요?**")
         choice("희망 활동 강도", list(INTENSITY), p + "int")
         st.checkbox("활동 강도를 필수 조건으로 적용", key=p + "intreq", help="필수로 하면 활동 강도가 확인되지 않은 곳도 뺍니다(후보가 크게 줄 수 있음).")
@@ -1519,7 +1516,7 @@ def run_personal(kind, c, model_inp=None, acts=None, acts_only=False):
     if info.get("일행인원확인") and (str(c["user_age"] or "").strip() or str(c["comp_ages"] or "").strip()):   # 나이를 넣은 경우에만 안내
         m = re.search(r"여행 인원 '([^']+)'과 나이를 입력한 일행 (\d+)명", info["일행인원확인"])
         note = (f"여행 인원({m.group(1)})과 나이를 고른 사람 수({m.group(2)}명)가 달라서 일행 전체 입장료는 계산하지 않았어요. "
-                "'함께 가는 사람 수'와 나이를 여행 인원에 맞추면 계산해요.") if m else info["일행인원확인"]
+                "방문자 나이를 여행 인원 수만큼 고르면 계산해요.") if m else info["일행인원확인"]
     return {"top": top, "st": stt, "info": info, "proba": proba, "origin": c["origin"], "wx": wxv, "timings": timings,
             "acts": acts or [], "party_note": note, "live": {}}
 
@@ -1832,62 +1829,67 @@ def age_band(age):
     return "19세 이하" if a <= 19 else "60대 이상" if a >= 60 else f"{a // 10 * 10}대"
 
 
-def ml_total():
-    """정확한 여행 인원(2단계). 범위(3~4명 등)면 고른 값, 아직 안 골랐으면 None"""
-    ss, band = st.session_state, st.session_state.get("m_n")
+def party_total(p="m_"):
+    """정확한 여행 인원. 범위(3~4명 등)면 고른 값, 아직 안 골랐으면 None"""
+    ss, band = st.session_state, st.session_state.get(p + "n")
     if band not in BAND_RANGE:
         return None
     lo, hi = BAND_RANGE[band]
     if lo == hi:
         return lo
-    t = ss.get("m_total")
+    t = ss.get(p + "total")
     return t if isinstance(t, int) and lo <= t <= hi else None
 
 
-def ml_ages_missing():
-    """방문자 나이는 모두 필수(1명이면 내 나이) → 빠진 것을 알려 줄 문장(없으면 빈 글자)"""
-    ss, band = st.session_state, st.session_state.get("m_n")
+def party_ages_missing(p="m_"):
+    """여행 인원과 방문자 나이는 모두 필수(1명이면 내 나이) → 빠진 것을 알려 줄 문장(없으면 빈 글자)"""
+    ss, band = st.session_state, st.session_state.get(p + "n")
+    if str(ss.get(p + "uage") or "").strip() or str(ss.get(p + "cages") or "").strip():   # 예전 글자 입력(시험용)
+        return ""
     if not band:
-        return ""
-    if str(ss.get("m_uage") or "").strip() or str(ss.get("m_cages") or "").strip():   # 예전 글자 입력(시험용)
-        return ""
+        return "여행 인원을 골라 주세요." if p == "a_" else ""
     if band == "1명":
-        return "내 나이를 골라 주세요." if ss.get("m_age0") is None else ""
-    n = ml_total()
+        return "내 나이를 골라 주세요." if ss.get(p + "age0") is None else ""
+    n = party_total(p)
     if n is None:
         return "정확한 인원을 골라 주세요."
-    if any(ss.get(f"m_age{j}") is None for j in range(n)):
+    if any(ss.get(f"{p}age{j}") is None for j in range(n)):
         return "방문자 나이를 모두 골라 주세요."
     return ""
 
 
-def render_ml_ages():
-    """2단계: 1명이면 내 나이(선택), 2명 이상이면 사람마다 나이(필수)"""
-    ss, band = st.session_state, st.session_state.get("m_n")
+def render_party_ages(p="m_"):
+    """여행 인원에 맞춰 사람마다 나이(필수). 1명이면 내 나이"""
+    ss, band = st.session_state, st.session_state.get(p + "n")
     if not band:
         return
     lo, hi = BAND_RANGE.get(band, (1, 1))
     if band == "1명":
         wsub("내 나이", "입장료·이용 연령 확인에만 쓰고 저장하지 않아요")
-        st.selectbox("방문자 1 (나)", AGE_OPTS, key="m_age0", format_func=age_fmt, label_visibility="collapsed")
-        ss["m_ncomp"] = 0
+        st.selectbox("방문자 1 (나)", AGE_OPTS, key=p + "age0", format_func=age_fmt, label_visibility="collapsed")
+        ss[p + "ncomp"] = 0
         return
     if lo != hi:
-        if not (isinstance(ss.get("m_total"), int) and lo <= ss["m_total"] <= hi):
-            ss.pop("m_total", None)
+        if not (isinstance(ss.get(p + "total"), int) and lo <= ss[p + "total"] <= hi):
+            ss.pop(p + "total", None)
         wsub("정확한 인원")
-        choice("정확한 인원", list(range(lo, hi + 1)), "m_total", fmt=lambda v: f"{v}명")
-    n = ml_total()
+        choice("정확한 인원", list(range(lo, hi + 1)), p + "total", fmt=lambda v: f"{v}명")
+    n = party_total(p)
     if n is None:
         return
-    ss["m_ncomp"] = n - 1
+    ss[p + "ncomp"] = n - 1
     wsub("방문자 나이", "입장료·이용 연령 확인에만 쓰고 저장하지 않아요")
     if band == "10명 이상":
         st.caption("10명 이상이면 10명까지 나이를 입력해요.")
     for i in range(0, n, 2):                                     # 두 명씩 한 줄(모바일에서도 순서 유지)
         row = st.columns(2)
         for j, col in zip(range(i, min(i + 2, n)), row):
-            col.selectbox("방문자 1 (나)" if j == 0 else f"방문자 {j + 1}", AGE_OPTS, key=f"m_age{j}", format_func=age_fmt)
+            col.selectbox("방문자 1 (나)" if j == 0 else f"방문자 {j + 1}", AGE_OPTS, key=f"{p}age{j}", format_func=age_fmt)
+
+
+ml_total = lambda: party_total("m_")
+ml_ages_missing = lambda: party_ages_missing("m_")
+render_ml_ages = lambda: render_party_ages("m_")
 
 
 def ml_model_input():
@@ -1951,7 +1953,7 @@ def friendly_error(msg):
     m = re.search(r"여행 인원 '([^']+)'과 나이를 입력한 일행 (\d+)명", msg)
     if m:
         return (f"여행 인원({m.group(1)})과 나이를 고른 사람 수({m.group(2)}명)가 달라요. "
-                "예산을 쓰려면 '함께 가는 사람 수'와 나이를 여행 인원에 맞춰 주세요.")
+                "예산을 쓰려면 방문자 나이를 여행 인원 수만큼 골라 주세요.")
     if "나이는 0~120" in msg:
         return "나이를 다시 확인해 주세요. 0~120세 사이로 골라 주세요."
     if "본인 나이" in msg and "예산" in msg:
@@ -2105,7 +2107,7 @@ def page_act():
     ss.setdefault("a_acts", [])                                     # 버튼으로 고르는 값(위젯 아님)
     ss.setdefault("a_only", False)
     ss.setdefault("a_view", "form")
-    keep(["a_only"])
+    keep(["a_only", "a_n", "a_total"])
     classes = D["conf35"]["classes"]
     for a in classes:                                               # 카드 버튼 아이콘
         ML_META.setdefault(a, (ACT_META.get(a), a, ""))
@@ -2129,11 +2131,17 @@ def page_act():
         grid_buttons("a_acts", classes, cols=2, multi=True)
         st.caption(" · ".join(f"{a}: {ACT_DESC.get(a, '')}" for a in classes))
         st.checkbox("선택한 활동만 추천(부족하면 3곳보다 적게 나옴)", key="a_only")
+        wsub("여행 인원")
+        choice("여행 인원", list(BAND_RANGE), "a_n")
+        render_party_ages("a_")
         st.markdown('<div class="wline"></div>', unsafe_allow_html=True)
         qlabel("더 정확한 추천을 위한 옵션", required=False, hint="고르지 않아도 추천을 받을 수 있어요. 필요한 항목만 펼쳐 보세요.")
         render_details("a_", D, header=False)
         with st.container(key="wiznav"):
             go_ = st.button("추천 받기  ›", key="a_go", type="primary", use_container_width=True)
+    if go_ and party_ages_missing("a_"):
+        st.warning("아직 고르지 않은 항목이 있어요: " + party_ages_missing("a_").rstrip("."))
+        go_ = False
     if go_ and run_and_store("act", "act_res", cond_get("a_"), None, list(ss.get("a_acts") or []), bool(ss.get("a_only"))):
         ss["a_view"] = "result"
         st.rerun()
