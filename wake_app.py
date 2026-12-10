@@ -12,7 +12,7 @@ from selenium.webdriver.common.by import By
 # 깨울 앱 주소 목록. 새 앱 주소를 두 번째 줄에 넣으세요.
 APP_URLS = [
     "https://jeju-smart-travel-ikvcjnnzr8geqdsxx7wnrx.streamlit.app/",
-    "여기에_새_앱_주소를_넣으세요",
+    "https://jeju-smart-travel-gnwoo9btejzhfc82xyybgw.streamlit.app/",
 ]
 # GitHub 저장소 변수 STREAMLIT_APP_URLS(쉼표로 구분)가 있으면 그것을 씁니다.
 if os.getenv("STREAMLIT_APP_URLS"):
